@@ -86,7 +86,9 @@ def _unique_reasons(reasons: list[str]) -> list[str]:
 
 def _report_identifier(value: Any) -> str | None:
     text = _optional_str(value)
-    if text is None or _safety_reasons(text) or strip_hidden_reasoning(text) != text:
+    if text is None:
+        return None
+    if _safety_reasons(text) or strip_hidden_reasoning(text) != text:
         return None
     try:
         return text if sanitize_query_secrets(text) == text else None
