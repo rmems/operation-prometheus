@@ -58,7 +58,10 @@ The converter is offline and local-file only. It scans the fulfillment
 directory for `*.session.json`, matches envelopes by exact basename and hash,
 writes canonical sorted JSONL with LF bytes, and writes a machine-readable
 accepted/refused report. It does not call medsynth, Hermes, Merge, DeepSeek, or
-any network service.
+any network service. The current medsynth pins identify Hermes routes as
+`Hermes via Merge Gateway` and `Hermes via OpenRouter`. The converter and
+strict validator require one of these routes and a citation to DeepSeek Open
+Platform Terms of Service section 4.2(2) or 4.2(3).
 
 Event `kind` is structural metadata, not invented evidence: system/user
 messages are `prompt`, tool-role messages are `tool_event`, assistant messages

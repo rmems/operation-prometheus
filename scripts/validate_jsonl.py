@@ -48,6 +48,11 @@ from lib.hermes_sanitize import (  # noqa: E402
     is_hidden_key,
     strip_hidden_reasoning,
 )
+from lib.medsynth_hermes_policy import (  # noqa: E402
+    is_hermes_route,
+    rights_url_errors,
+    trace_event_kind_errors,
+)
 from lib.secrets import find_secrets  # noqa: E402
 
 SCHEMA_V0_PATH = (
@@ -238,7 +243,7 @@ def _first_party_hermes_errors(record: dict) -> list[str]:
         dict.fromkeys(
             [
                 *_first_party_pin_errors(record),
-                *_first_party_private_url_errors(record),
+                *_first_party_metadata_errors(record),
                 *_first_party_trace_errors(record),
             ]
         )
@@ -267,16 +272,13 @@ def _first_party_pin_errors(record: dict) -> list[str]:
     return errors
 
 
-def _first_party_private_url_errors(record: dict) -> list[str]:
+def _first_party_metadata_errors(record: dict) -> list[str]:
     rights = record.get("rights")
-    if not isinstance(rights, dict):
-        return []
-    return [
-        hit
-        for key, value in rights.items()
-        if key.endswith("_url") and isinstance(value, str)
-        for hit in private_reference_errors(value)
-    ]
+    teacher = record.get("teacher")
+    errors = rights_url_errors(rights) if isinstance(rights, dict) else []
+    if isinstance(teacher, dict) and not is_hermes_route(teacher.get("route")):
+        errors.append("teacher route is not an approved Hermes route")
+    return errors
 
 
 def _first_party_trace_errors(record: dict) -> list[str]:
@@ -284,7 +286,7 @@ def _first_party_trace_errors(record: dict) -> list[str]:
     if not isinstance(trace, dict) or not isinstance(trace.get("events"), list):
         return []
     events = trace["events"]
-    errors = [*_trace_event_identity_errors(events)]
+    errors = [*_trace_event_identity_errors(events), *trace_event_kind_errors(events)]
     if trace.get("event_count") != len(events):
         errors.append("trace event_count does not match events")
     return errors
@@ -748,9 +750,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         all_errors.extend(file_errors)
         if not file_errors:
-            print(f"  Ã¢Å“â€œ {filepath.name}")
+            print(f"  PASS {filepath.name}")
         else:
-            print(f"  Ã¢Å“â€” {filepath.name} ({len(file_errors)} error(s))")
+            print(f"  FAIL {filepath.name} ({len(file_errors)} error(s))")
 
     if all_errors:
         print("\nValidation FAILED:")

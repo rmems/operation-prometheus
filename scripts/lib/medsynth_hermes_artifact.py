@@ -20,6 +20,8 @@ from .medsynth_hermes_common import (
     _canonical_sha256,
 )
 
+from .medsynth_hermes_policy import event_kind, rights_url_errors
+
 
 _ROUTE_TERMS_FIELDS = (
     "route_terms_document",
@@ -109,7 +111,7 @@ def _trace_event(message: Any, index: int, final_assistant: int) -> dict[str, An
     event = {
         "content": str(message.get("content") or ""),
         "event_id": f"e{index + 1}",
-        "kind": _event_kind(role, index, final_assistant),
+        "kind": event_kind(role, index, final_assistant),
         "ordinal": index + 1,
         "role": role,
     }
@@ -122,15 +124,6 @@ def _optional_event_fields(message: dict[str, Any]) -> dict[str, str]:
         for key in ("name", "timestamp")
         if isinstance((value := message.get(key)), str) and value
     }
-
-def _event_kind(role: str, index: int, final_assistant: int) -> str:
-    if role in {"system", "user"}:
-        return "prompt"
-    if role == "tool":
-        return "tool_event"
-    if role == "assistant":
-        return "output" if index == final_assistant else "decision"
-    return "other"
 
 def _optional_timestamps(session: dict[str, Any]) -> dict[str, str]:
     out: dict[str, str] = {}
@@ -169,8 +162,9 @@ def _artifact_id(
 def _artifact_errors(artifact: dict[str, Any], validator: Any) -> list[str]:
     if validator is None:
         return ["jsonschema_missing"]
-    errors = sorted(validator.iter_errors(artifact), key=lambda item: list(item.path))
-    return ["invalid_artifact"] if errors else []
+    if rights_url_errors(artifact["rights"]):
+        return ["secret_leakage"]
+    return ["invalid_artifact"] if not validator.is_valid(artifact) else []
 
 def _artifact_validator() -> Any:
     if jsonschema is None:

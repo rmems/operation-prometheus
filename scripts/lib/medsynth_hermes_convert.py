@@ -20,6 +20,7 @@ from .medsynth_hermes_artifact import (
 from .medsynth_hermes_common import (
     _BatchContext,
     _ConversionInput,
+    _has_lone_surrogate,
     _refusal,
     _unique_reasons,
 )
@@ -44,7 +45,7 @@ def convert_files(**options: Any) -> dict[str, Any]:
     ]
     _refuse_collisions(input_paths, output_path, report_path)
     manifest_bytes = boundary.read_bytes(batch_manifest_path)
-    manifest, manifest_reason = _parse_json_object(manifest_bytes)
+    manifest, manifest_reason = _parse_batch_manifest(manifest_bytes)
     artifacts, decisions = _convert_documents(
         _ConversionInput(
             manifest_bytes=manifest_bytes,
@@ -65,6 +66,15 @@ def convert_files(**options: Any) -> dict[str, Any]:
         (canonical_dumps(report) + newline).encode("utf-8"),
     )
     return report
+
+def _parse_batch_manifest(payload: bytes) -> tuple[dict[str, Any] | None, str]:
+    manifest, reason = _parse_json_object(payload)
+    if manifest is not None and _has_lone_surrogate(
+        {key: value for key, value in manifest.items() if key != "rights_envelopes"}
+    ):
+        return None, "invalid_batch_manifest"
+    return manifest, reason
+
 
 def _conversion_options(options: dict[str, Any]) -> tuple[tuple[Path, Path, Path, Path], Any]:
     paths = tuple(

@@ -11,6 +11,8 @@ from .medsynth_hermes_common import (
     _unique_reasons,
 )
 
+from .medsynth_hermes_policy import is_hermes_route
+
 
 _ENVELOPE_REQUIRED = (
     "record_id",
@@ -68,8 +70,7 @@ def _teacher_pin_errors(teacher_pin: Any) -> list[str]:
     reasons = []
     if missing or not _is_sha256(teacher_pin.get("pin_entry_sha256")):
         reasons.append("incomplete_teacher_pin")
-    route = str(teacher_pin.get("route") or "")
-    if "hermes" not in route.casefold():
+    if not is_hermes_route(teacher_pin.get("route")):
         reasons.append("teacher_route_not_hermes")
     return reasons
 

@@ -171,7 +171,10 @@ def _is_remote(raw: str) -> bool:
     if lowered.startswith(("http://", "https://", "ftp://")):
         return True
     parsed = urlsplit(raw)
-    windows_drive = len(parsed.scheme) == 1 and len(raw) > 1 and raw[1] == ":"
+    windows_drive = (
+        len(parsed.scheme) == 1 and raw[1:3] in {":/", ":\\"}
+        and not raw.startswith("//", 2)
+    )
     return bool(parsed.scheme) and parsed.scheme not in {"", "file"} and not windows_drive
 
 

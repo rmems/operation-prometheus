@@ -71,7 +71,7 @@
         "session_id": { "$ref": "#/definitions/identity" },
         "task_id": { "$ref": "#/definitions/identity" },
         "raw_trace_id": { "$ref": "#/definitions/identity" },
-        "session_file": { "$ref": "#/definitions/identity" },
+        "session_file": { "type": "string", "pattern": "^[^/\\\\:\\u0000]*\\.session\\.json(?![\\s\\S])" },
         "session_sha256": { "$ref": "#/definitions/sha256" },
         "completed": {
           "type": "boolean",
@@ -100,7 +100,7 @@
       "properties": {
         "variant": { "$ref": "#/definitions/identity" },
         "model_id": { "$ref": "#/definitions/identity" },
-        "served_model": { "type": ["string", "null"] },
+        "served_model": { "type": ["string", "null"], "pattern": "\\S" },
         "route": { "$ref": "#/definitions/identity" },
         "serving_vendor": { "$ref": "#/definitions/identity" },
         "pin_id": { "$ref": "#/definitions/identity" },
@@ -121,11 +121,11 @@
         "pin_entry_sha256"
       ],
       "properties": {
-        "terms_document": { "$ref": "#/definitions/identity" },
+        "terms_document": { "const": "DeepSeek Open Platform Terms of Service" },
         "terms_version": { "$ref": "#/definitions/identity" },
         "terms_date": { "type": "string", "minLength": 1 },
         "terms_url": { "type": "string", "format": "uri" },
-        "terms_clause": { "$ref": "#/definitions/identity" },
+        "terms_clause": { "type": "string", "pattern": "^\u00a74\\.2\\([23]\\):\\s*\\S" },
         "snapshot_date": { "type": "string", "minLength": 1 },
         "pin_entry": {
           "type": "string",

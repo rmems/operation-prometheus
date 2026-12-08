@@ -9,6 +9,9 @@ from typing import Any
 
 from .hermes_normalize import LocalFileBoundary, canonical_dumps, sha256_bytes
 
+from .hermes_safety import _safety_reasons
+from .hermes_sanitize import UnsafeUrlError, sanitize_query_secrets, strip_hidden_reasoning
+
 
 CONVERTER_VERSION = "medsynth-hermes-convert/0.1.0"
 
@@ -73,13 +76,23 @@ def _is_sha256(value: Any) -> bool:
     return isinstance(value, str) and SHA256_RE.fullmatch(value) is not None
 
 def _nonempty_str(value: Any) -> bool:
-    return isinstance(value, str) and bool(value.strip())
+    return isinstance(value, str) and bool(value.strip()) and not _has_lone_surrogate(value)
 
 def _optional_str(value: Any) -> str | None:
     return value if _nonempty_str(value) else None
 
 def _unique_reasons(reasons: list[str]) -> list[str]:
     return list(dict.fromkeys(reason for reason in reasons if reason))
+
+def _report_identifier(value: Any) -> str | None:
+    text = _optional_str(value)
+    if text is None or _safety_reasons(text) or strip_hidden_reasoning(text) != text:
+        return None
+    try:
+        return text if sanitize_query_secrets(text) == text else None
+    except UnsafeUrlError:
+        return None
+
 
 def _refusal(*, reasons: list[str], **fields: Any) -> dict[str, Any]:
     allowed = {
@@ -94,17 +107,17 @@ def _refusal(*, reasons: list[str], **fields: Any) -> dict[str, Any]:
     unknown = sorted(set(fields) - allowed)
     if unknown:
         raise TypeError(f"unexpected refusal fields: {', '.join(unknown)}")
-    session_id = fields.get("session_id")
+    session_sha256 = fields.get("session_sha256")
     return {
-        "batch_id": fields.get("batch_id"),
-        "record_id": fields.get("record_id"),
+        "batch_id": _report_identifier(fields.get("batch_id")),
+        "record_id": _report_identifier(fields.get("record_id")),
         "reason_codes": _unique_reasons(reasons),
         "rights_envelope_sha256": fields.get("rights_envelope_sha256"),
-        "session_file": fields.get("session_file"),
-        "session_id": session_id if _nonempty_str(session_id) else None,
-        "session_sha256": fields.get("session_sha256"),
+        "session_file": _report_identifier(fields.get("session_file")),
+        "session_id": _report_identifier(fields.get("session_id")),
+        "session_sha256": session_sha256 if _is_sha256(session_sha256) else None,
         "status": "refused",
-        "trajectory_id": fields.get("trajectory_id"),
+        "trajectory_id": _report_identifier(fields.get("trajectory_id")),
     }
 
 
@@ -114,7 +127,7 @@ def _build_report(
     batch_id = manifest.get("batch_id") if isinstance(manifest, dict) else None
     return {
         "accepted_count": sum(1 for row in decisions if row["status"] == "accepted"),
-        "batch_id": batch_id if _nonempty_str(batch_id) else None,
+        "batch_id": _report_identifier(batch_id),
         "batch_manifest_sha256": digest,
         "converter_version": CONVERTER_VERSION,
         "records": decisions,

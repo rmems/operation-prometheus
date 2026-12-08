@@ -196,6 +196,11 @@ def test_accepts_bound_session_and_preserves_provenance(tmp_path: Path):
     artifact = artifacts[0]
     assert artifact["schema_version"] == "first_party_hermes_trajectory_v1"
     assert artifact["source"]["batch_id"] == "batch-test-000"
+    manifest = json.loads(paths["batch_manifest"].read_text(encoding="utf-8"))
+    canonical = json.dumps(
+        manifest["rights_envelopes"][0], ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    assert artifact["source"]["rights_envelope_sha256"] == _sha256_text(canonical)
     assert artifact["source"]["rights_envelope_sha256"] == row["rights_envelope_sha256"]
     assert artifact["session"]["session_id"] == "sess-1"
     assert artifact["teacher"]["route"] == "Hermes via Merge Gateway"
@@ -290,9 +295,13 @@ def test_session_hash_mismatch_is_refused(tmp_path: Path):
     assert paths["output"].read_text(encoding="utf-8") == ""
 
 
-def test_invalid_raw_session_record_is_refused(tmp_path: Path):
+@pytest.mark.parametrize("bad_messages", [False, True])
+def test_invalid_raw_session_record_is_refused(tmp_path: Path, bad_messages: bool):
     session = _session()
-    session.pop("run_id")
+    if bad_messages:
+        session["messages"].append("not an object")
+    else:
+        session.pop("run_id")
     session_text = _session_text(session)
     paths = _write_case(
         tmp_path,
@@ -346,10 +355,11 @@ def test_secret_bearing_session_is_refused(tmp_path: Path):
     )
 
 
-def test_unsafe_session_file_name_is_refused(tmp_path: Path):
+@pytest.mark.parametrize("filename", ["../outside.session.json", "bad\x00name.session.json"])
+def test_unsafe_session_file_name_is_refused(tmp_path: Path, filename: str):
     session_text = _session_text()
     envelope = _envelope(
-        _sha256_text(session_text), session_file="../outside.session.json"
+        _sha256_text(session_text), session_file=filename
     )
     _assert_envelope_refusal(tmp_path, envelope, None, "unsafe_session_file")
 
@@ -357,6 +367,7 @@ def test_windows_drive_paths_are_local_file_boundary_paths():
     assert not _is_remote(r"C:\Users\example\manifest.json")
     assert not _is_remote("C:/Users/example/manifest.json")
     assert _is_remote("https://example.invalid/manifest.json")
+    assert _is_remote("x://host/manifest.json")
 
 
 def test_empty_teacher_batch_is_recorded_as_refusal(tmp_path: Path):
@@ -494,3 +505,91 @@ def test_strict_validator_handles_surrogate_pin_and_nonstring_event_id(tmp_path:
     v1 = jsonschema.Draft7Validator(load_schema(ROOT / "schemas" / "trajectory_v1.schema.json"))
     errors = validate_file(paths["output"], v0, v1, strict_policy=True)
     assert any("not valid Unicode" in error for error in errors)
+    assert any("[trace.events.0.event_id]" in error for error in errors)
+
+
+
+@pytest.mark.parametrize("location", ["batch", "pin", "orphan"])
+def test_malformed_unicode_still_writes_refusal_report(tmp_path: Path, location: str):
+    manifest = _manifest([])
+    session = _session()
+    if location == "batch":
+        manifest["batch_id"] = "\ud800"
+    elif location == "pin":
+        manifest["teacher_pin"]["terms_version"] = "\ud800"
+    else:
+        session["session_id"] = "\ud800"
+    paths = _write_case(tmp_path, manifest=manifest, session_text=_session_text(session))
+    report = _run(paths)
+    assert paths["output"].read_bytes() == b""
+    assert report["refused_count"] == 1
+    refusal = report["records"][0]
+    if location == "orphan":
+        assert refusal["session_id"] is None
+        assert "missing_rights_envelope" in refusal["reason_codes"]
+    else:
+        assert report["batch_id"] is None
+        assert refusal["reason_codes"] == ["invalid_batch_manifest"]
+
+
+def test_refusal_omits_secret_bearing_envelope_fields(tmp_path: Path):
+    secret = "ghp_abcdefghijklmnopqrstuvwxyz123456"
+    envelope = _envelope(secret, record_id=secret, session_file=f"{secret}.session.json")
+    paths = _write_case(tmp_path, manifest=_manifest([envelope]))
+    refusal = _run(paths)["records"][0]
+    assert refusal["status"] == "refused"
+    assert refusal["rights_envelope_sha256"]
+    assert secret not in paths["report"].read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("pin_override", "reason"),
+    [
+        ({"route": "non-Hermes direct API"}, "teacher_route_not_hermes"),
+        ({"terms_document": "Unrelated Terms"}, "invalid_artifact"),
+        ({"terms_clause": "Unrelated clause"}, "invalid_artifact"),
+        ({"terms_url": "https://alice:secret@example.com/terms"}, "secret_leakage"),
+        ({"terms_url": "https://example.com/terms?api_key=secret"}, "secret_leakage"),
+    ],
+)
+def test_teacher_policy_refuses_invalid_provenance(tmp_path: Path, pin_override: dict, reason: str):
+    session_text = _session_text()
+    envelope = _envelope(
+        _sha256_text(session_text), route=pin_override.get("route", "Hermes via Merge Gateway")
+    )
+    paths = _write_case(
+        tmp_path, manifest=_manifest([envelope], **pin_override), session_text=session_text
+    )
+    assert _run(paths)["records"][0]["reason_codes"] == [reason]
+    assert paths["output"].read_bytes() == b""
+
+
+def test_zero_token_in_tool_json_is_not_a_secret(tmp_path: Path):
+    session = _session()
+    session["messages"].insert(2, {"role": "tool", "content": '{"token": 0}'})
+    session_text = _session_text(session)
+    paths = _write_case(
+        tmp_path, manifest=_manifest([_envelope(_sha256_text(session_text))]),
+        session_text=session_text,
+    )
+    assert _run(paths)["accepted_count"] == 1
+
+
+def test_strict_validator_rejects_forged_artifact_metadata(tmp_path: Path):
+    paths = _default_case(tmp_path)
+    _run(paths)
+    artifact = _jsonl(paths["output"])[0]
+    artifact["teacher"].update(route="not-hermes", served_model="")
+    artifact["session"]["session_file"] = "../outside.session.json"
+    artifact["trace"]["events"][0]["kind"] = "output"
+    artifact["rights"]["terms_clause"] = "Unrelated clause"
+    paths["output"].write_text(json.dumps(artifact) + "\n", encoding="utf-8")
+    v0 = jsonschema.Draft7Validator(load_schema(ROOT / "schemas" / "pr_trajectory.schema.json"))
+    v1 = jsonschema.Draft7Validator(load_schema(ROOT / "schemas" / "trajectory_v1.schema.json"))
+    errors = validate_file(paths["output"], v0, v1, strict_policy=True)
+    for expected in (
+        "[teacher.served_model]", "[session.session_file]", "[rights.terms_clause]",
+        "teacher route is not an approved Hermes route",
+        "trace event kind does not match role and position",
+    ):
+        assert any(expected in error for error in errors), errors

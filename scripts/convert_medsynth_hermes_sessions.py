@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("%s", exc)
         return 2
     logger.info(
-        "converted with %s: accepted=%s refused=%s â†’ %s (report %s)",
+        "converted with %s: accepted=%s refused=%s -> %s (report %s)",
         CONVERTER_VERSION,
         report["accepted_count"],
         report["refused_count"],

@@ -86,7 +86,7 @@ def _convert_session_bytes(
             reasons=_unique_reasons([*context.base_reasons, *reasons]),
             **decision_base,
         )
-    decision_base = {**decision_base, "session_id": parsed.get("session_id")}
+    decision_base["session_id"] = parsed.get("session_id")
     return _convert_safe_session(
         parsed,
         envelope=envelope,
@@ -132,6 +132,7 @@ def _convert_safe_session(
         )
     decision = {
         **decision_base,
+        "session_id": sanitized.get("session_id"),
         "status": "accepted",
         "reason_codes": [],
         "trajectory_id": artifact["id"],
