@@ -184,6 +184,18 @@ def test_verify_accepts_mode_change_alongside_text_hunk(cache):
     assert ingest.main(["--stage", "verify"]) == 0
 
 
+def test_verify_accepts_rename_alongside_text_hunk(cache):
+    python = record("Python", 0)
+    python["patch"] = (
+        "diff --git a/old.py b/new.py\n"
+        "similarity index 100%\nrename from old.py\nrename to new.py\n"
+        "diff --git a/example b/example\n" + python["patch"]
+    )
+    cache([python, record("Rust", 0)])
+
+    assert ingest.main(["--stage", "verify"]) == 0
+
+
 @pytest.mark.parametrize(
     "mode, hunk",
     [

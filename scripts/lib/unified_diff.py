@@ -15,14 +15,18 @@ _HUNK_HEADER = re.compile(r"@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? 
 _BODY_LINE = re.compile(r"([ +\-])[^\n]*\n(?:\\ No newline at end of file\n)?")
 _LINE_COUNTS = {" ": (1, 1), "-": (1, 0), "+": (0, 1)}
 _AMBIGUOUS_PLAIN_BOUNDARY = re.compile(r"^--- [^\n]+\n\+\+\+ [^\n]+\n(?=@@ )", re.MULTILINE)
-_MODE_CHANGE = re.compile(r"diff --git [^\n]+\nold mode [0-7]{6}\nnew mode [0-7]{6}\n(?=diff --git |\Z)")
+_METADATA_ONLY = re.compile(
+    r"diff --git [^\n]+\n"
+    r"(?:old mode [0-7]{6}\nnew mode [0-7]{6}\n"
+    r"|similarity index 100%\nrename from [^\n]+\nrename to [^\n]+\n"
+    r"|similarity index 100%\ncopy from [^\n]+\ncopy to [^\n]+\n)"
+    r"(?=diff --git |\Z)"
+)
 
 
 def _consume_hunk(patch: str, offset: int, old: int, new: int) -> int | None:
-    if old == new == 0:
-        return None
     changed = False
-    while old or new:
+    while max(old, new) > 0:
         match = _BODY_LINE.match(patch, offset)
         if match is None:
             return None
@@ -71,37 +75,43 @@ def _consume_file_hunk(patch: str, start: int, counts: tuple[int, int], git_file
     return end
 
 
+def _normalize_patch(patch: str) -> str:
+    # Open-SWE may omit the final LF at the JSON string boundary.
+    return patch.replace("\r\n", "\n").removesuffix("\n") + "\n"
+
+
 def has_unified_diff(patch: object) -> bool:
     """Accept complete textual file diffs without applying them."""
-    if not isinstance(patch, str) or not patch:
+    if not isinstance(patch, str):
         return False
-    normalized = patch.replace("\r\n", "\n")
-    if not normalized.endswith("\n"):
-        # Open-SWE may omit the final LF at the JSON string boundary.
-        normalized += "\n"
     try:
-        return _consume_files(normalized)
+        return _consume_files(_normalize_patch(patch))
     except ValueError:
         # A malformed decimal field can exceed Python's integer parsing limit.
         return False
 
 
+def _mode_matches_path(metadata: str, mode: str, path: str) -> bool:
+    return (
+        not re.search(rf"^{mode} ", metadata, re.MULTILINE)
+        or path.partition("\t")[0].strip() == "/dev/null"
+    )
+
+
 def _has_consistent_mode(header: re.Match[str]) -> bool:
     metadata = header["metadata"] or ""
-    for mode, side in (("new file mode", "old"), ("deleted file mode", "new")):
-        if re.search(rf"^{mode} ", metadata, re.MULTILINE):
-            if header[side].partition("\t")[0].strip() != "/dev/null":
-                return False
-    return True
+    return _mode_matches_path(metadata, "new file mode", header["old"]) and _mode_matches_path(
+        metadata, "deleted file mode", header["new"]
+    )
 
 
 def _consume_files(patch: str) -> bool:
     offset = 0
     found_text = False
     while offset < len(patch):
-        mode = _MODE_CHANGE.match(patch, offset)
-        if mode is not None:
-            offset = mode.end()
+        metadata_only = _METADATA_ONLY.match(patch, offset)
+        if metadata_only is not None:
+            offset = metadata_only.end()
             continue
         header = _FILE_HEADERS.match(patch, offset)
         if header is None or not _has_consistent_mode(header):
