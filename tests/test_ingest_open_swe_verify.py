@@ -102,6 +102,33 @@ def test_verify_rejects_incomplete_hunks(cache, patch):
     assert ingest.main(["--stage", "verify"]) == 1
 
 
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "+extra\n",
+        "diff --git a/second b/second\n--- a/second\n+++ b/second\n",
+    ],
+)
+def test_verify_rejects_unconsumed_diff_lines(cache, suffix):
+    python = record("Python", 0)
+    python["patch"] += suffix
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["failed_ids"] == ["python-00"]
+
+
+def test_verify_accepts_multiple_git_diff_sections(cache):
+    python = record("Python", 0)
+    python["patch"] += (
+        "diff --git a/second b/second\n"
+        "index 1234567..890abcd 100644\n"
+        "--- a/second\n+++ b/second\n@@ -1 +1 @@\n-old\n+new\n"
+    )
+    cache([python, record("Rust", 0)])
+
+    assert ingest.main(["--stage", "verify"]) == 0
+
+
 def test_verify_rejects_context_only_hunks(cache):
     python = record("Python", 0)
     python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n unchanged\n"
