@@ -85,6 +85,10 @@ def test_verify_rejects_header_only_patches(cache):
         "--- a/example\n+++ b/example\n@@ -1,2 +1,2 @@\n-old\n",
         "--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new\n"
         "@@ -3 +3 @@\n-old\n",
+        "--- a/first\n+++ b/first\n@@ -1,2 +1,2 @@\n-old\n+new\n"
+        "--- a/second\n+++ b/second\n@@ -1 +1 @@\n-old\n+new\n",
+        "--- a/example\n+++ b/example\n@@ -1," + "9" * 4301 + " +1 @@\n-old\n+new\n",
+
     ],
 )
 def test_verify_rejects_incomplete_hunks(cache, patch):

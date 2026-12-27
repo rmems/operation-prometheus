@@ -13,8 +13,11 @@ _HUNK_HEADER = re.compile(r"@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@.*
 
 
 def _hunk_has_declared_lines(lines: Iterator[str], old: str, new: str) -> bool:
-    old_count = int(old or "1")
-    new_count = int(new or "1")
+    try:
+        old_count = int(old or "1")
+        new_count = int(new or "1")
+    except ValueError:
+        return False
     changed = False
     for line in lines:
         if line == r"\ No newline at end of file":
@@ -32,14 +35,8 @@ def _hunk_has_declared_lines(lines: Iterator[str], old: str, new: str) -> bool:
     return False
 
 
-def has_unified_diff(patch: object) -> bool:
-    """Accept file headers followed by complete textual hunks with changes."""
-    if not isinstance(patch, str):
-        return False
-    normalized = patch.replace("\r\n", "\n")
-    if not _FILE_HEADERS.search(normalized):
-        return False
-    lines = iter(normalized.split("\n"))
+def _section_has_complete_hunks(section: str) -> bool:
+    lines = iter(section.split("\n"))
     for line in lines:
         if not line.startswith("@@ "):
             continue
@@ -47,3 +44,11 @@ def has_unified_diff(patch: object) -> bool:
         if header is None or not _hunk_has_declared_lines(lines, *header.groups()):
             return False
     return True
+
+
+def has_unified_diff(patch: object) -> bool:
+    """Accept file headers followed by complete textual hunks with changes."""
+    if not isinstance(patch, str):
+        return False
+    _, *sections = _FILE_HEADERS.split(patch.replace("\r\n", "\n"))
+    return bool(sections) and all(map(_section_has_complete_hunks, sections))
