@@ -43,6 +43,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install --quiet 'pytest==8.4.1' 'jsonschema[format]==4.25.0'
+      - run: pip install --quiet -r .github/requirements/open-swe-ingest.txt
       - name: Run tests
         run: |
           pytest -q || exit_code=$?

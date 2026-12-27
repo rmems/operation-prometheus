@@ -1,0 +1,4 @@
+# Parquet and transport imports used by the offline Open-SWE regression.
+fsspec[http]==2025.7.0
+huggingface-hub==0.33.4
+pyarrow==20.0.0
