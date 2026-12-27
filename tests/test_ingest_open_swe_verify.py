@@ -389,6 +389,45 @@ def test_verify_rejects_unequal_gaps_between_hunks(cache, patch):
     assert ingest.stage_verify()["failed_ids"] == ["python-00"]
 
 
+@pytest.mark.parametrize(
+    "metadata, notice, passed",
+    [
+        ("new file mode 100644\n", "/dev/null and b/file.bin", True),
+        ("deleted file mode 100644\n", "a/file.bin and /dev/null", True),
+        ("old mode 100644\nnew mode 100755\n", "a/file.bin and b/file.bin", True),
+        ("", "/dev/null and /dev/null", False),
+        ("", "a/other.bin and b/other.bin", False),
+    ],
+)
+def test_verify_checks_binary_paths_and_modes(cache, metadata, notice, passed):
+    python = record("Python", 0)
+    python["patch"] += (
+        f"diff --git a/file.bin b/file.bin\n{metadata}Binary files {notice} differ\n"
+    )
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["passed"] is passed
+
+
+def test_verify_rejects_incomplete_mode_only_header_with_spaces(cache):
+    python = record("Python", 0)
+    python["patch"] += "diff --git a/my file\nold mode 100644\nnew mode 100755\n"
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["failed_ids"] == ["python-00"]
+
+
+def test_verify_preserves_trailing_spaces_in_rename_paths(cache):
+    python = record("Python", 0)
+    python["patch"] = (
+        "diff --git a/old name  b/new\nrename from old name \nrename to new\n"
+        "--- a/old name \t\n+++ b/new\n@@ -1 +1 @@\n-old\n+new\n"
+    )
+    cache([python, record("Rust", 0)])
+
+    assert ingest.main(["--stage", "verify"]) == 0
+
+
 def test_verify_rejects_context_only_hunks(cache):
     python = record("Python", 0)
     python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n unchanged\n"

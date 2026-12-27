@@ -6,7 +6,7 @@ import re
 _QUOTED_PATH = r'"(?:[^"\\\n]|\\[^\n])+"'
 _UNQUOTED_PATH = r'[^"\s](?:[^\n]*[^\s])?'
 _GIT_PATH = rf"(?:{_QUOTED_PATH}|{_UNQUOTED_PATH})"
-_GIT_HEADER = rf"diff --git {_GIT_PATH} {_GIT_PATH}\n"
+_GIT_HEADER = rf"diff --git (?P<git_paths>{_GIT_PATH} {_GIT_PATH})\n"
 _INDEX = r"index [0-9a-f]{4,64}\.\.[0-9a-f]{4,64}(?: [0-7]{6})?\n"
 _MODE_PAIR = r"old mode [0-7]{6}\nnew mode [0-7]{6}\n"
 _FILE_HEADERS = re.compile(
@@ -31,7 +31,8 @@ _METADATA_ONLY = re.compile(
     _GIT_HEADER + rf"(?:{_MODE_PAIR}"
     rf"|(?:{_MODE_PAIR})?similarity index 100%\nrename from [^\n]+\nrename to [^\n]+\n"
     rf"|(?:{_MODE_PAIR})?similarity index 100%\ncopy from [^\n]+\ncopy to [^\n]+\n"
-    rf"|(?:{_INDEX})?Binary files {_GIT_PATH} and {_GIT_PATH} differ\n"
+    rf"|(?:(?P<binary_mode>new file mode|deleted file mode) [0-7]{{6}}\n|{_MODE_PAIR})?"
+    rf"(?:{_INDEX})?Binary files (?P<binary_old>{_GIT_PATH}) and (?P<binary_new>{_GIT_PATH}) differ\n"
     r"|new file mode [0-7]{6}\nindex 0{4,64}\.\.(?P<new_empty>[0-9a-f]{4,64})\n"
     r"|deleted file mode [0-7]{6}\nindex (?P<old_empty>[0-9a-f]{4,64})\.\.0{4,64}\n)"
     r"(?=diff --git |\Z)"
@@ -184,7 +185,7 @@ def _has_consistent_mode(header: re.Match[str]) -> bool:
 
 
 def _matches_metadata_path(path: str, declared: str) -> bool:
-    filename = path.partition("\t")[0].strip().strip('"')
+    filename = path.partition("\t")[0].strip('"')
     declared = declared.strip('"')
     return filename == declared or filename.endswith("/" + declared)
 
@@ -203,13 +204,50 @@ def _valid_file_header(header: re.Match[str]) -> bool:
     return _has_consistent_mode(header) and _has_consistent_move(header)
 
 
+def _git_path_pairs(paths: str):
+    for separator in re.finditer(" ", paths):
+        yield paths[: separator.start()].strip('"'), paths[separator.end() :].strip('"')
+
+
+def _same_file_paths(old: str, new: str) -> bool:
+    if old == new:
+        return True
+    _, old_sep, old_tail = old.partition("/")
+    _, new_sep, new_tail = new.partition("/")
+    return bool(old_sep and new_sep and old_tail == new_tail)
+
+
+def _valid_binary_notice(section: re.Match[str]) -> bool:
+    old = section["binary_old"].strip('"')
+    new = section["binary_new"].strip('"')
+    absent_pair = (_is_absent(old), _is_absent(new))
+    expected = (
+        section["binary_mode"] == "new file mode",
+        section["binary_mode"] == "deleted file mode",
+    )
+    return absent_pair == expected and any(
+        (expected[0] or old == git_old) and (expected[1] or new == git_new)
+        for git_old, git_new in _git_path_pairs(section["git_paths"])
+    )
+
+
+def _has_valid_nonempty_metadata(section: re.Match[str]) -> bool:
+    if section["binary_old"] is not None:
+        return _valid_binary_notice(section)
+    if "\nsimilarity index " in section[0]:
+        return True
+    return any(
+        _same_file_paths(old, new) for old, new in _git_path_pairs(section["git_paths"])
+    )
+
+
 def _metadata_only_end(patch: str, offset: int) -> int | None:
     section = _METADATA_ONLY.match(patch, offset)
     if section is None:
         return None
     empty_id = section["new_empty"] or section["old_empty"]
     if empty_id is None:
-        return section.end()
+        return section.end() if _has_valid_nonempty_metadata(section) else None
     if any(blob_id.startswith(empty_id) for blob_id in _EMPTY_BLOB_IDS):
         return section.end()
     return None
