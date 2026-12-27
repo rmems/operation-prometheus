@@ -154,7 +154,7 @@ def build_manifest(records: list[dict], blob: bytes) -> dict:
     }
 
 
-def build_card(records: list[dict], manifest: dict) -> str:
+def build_card(manifest: dict) -> str:
     repos = manifest["repo_counts"]
     licenses = manifest["repo_licenses"]
     use_rows = "\n".join(
@@ -241,7 +241,7 @@ def collect_outputs() -> dict[Path, bytes]:
     manifest = build_manifest(records, blob)
     return {
         OUT_DIR / RECORDS_NAME: blob,
-        OUT_DIR / CARD_NAME: build_card(records, manifest).encode("utf-8"),
+        OUT_DIR / CARD_NAME: build_card(manifest).encode("utf-8"),
         OUT_DIR / MANIFEST_NAME: (json.dumps(manifest, indent=1) + "\n").encode("utf-8"),
     }
 
