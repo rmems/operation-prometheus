@@ -12,7 +12,8 @@ the pinned dataset requests to local Parquet files built from `inputs.json`.
 Each replay starts with an empty output directory.
 
 - Four resolved, permissively licensed traces have upstream joins and
-  one-line model patches. All four appear in filtered and curated output.
+  one-line model patches. All four appear in filtered output. The test caps
+  curation at two per language, so the `py` row stays filtered only.
 - The explicit PR URL for `py` identifies the repo after a rename. The
   other rows derive their PR URLs from the upstream repo and instance ID.
 - `unresolved` shares the join and license of `py` and is dropped at filtering.

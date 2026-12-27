@@ -103,6 +103,7 @@ def offline_sources(tmp_path, monkeypatch):
 def replay(directory, monkeypatch):
     with monkeypatch.context() as run:
         run.setattr(ingest, "RAW_DIR", directory)
+        run.setattr(ingest, "CURATED_PER_LANGUAGE", 2)
         for name in (
             "CENSUS_PATH",
             "LIGHT_ROWS_JSONL",
@@ -144,7 +145,7 @@ def test_offline_open_swe_replay(tmp_path, monkeypatch, offline_sources):
 
     filtered, curated, sidecar, report_bytes = first
     assert curated == (FIXTURE / "curated.jsonl").read_bytes()
-    assert filtered == sidecar
+    assert filtered == (FIXTURE / "filtered.jsonl").read_bytes()
     assert sidecar == (FIXTURE / "sidecar.jsonl").read_bytes()
     report = json.loads(report_bytes)
     assert report["census"]["total_rows"] == 5
@@ -159,9 +160,9 @@ def test_offline_open_swe_replay(tmp_path, monkeypatch, offline_sources):
     assert report["records"] == {"records": 4}
     assert report["curate"] == {
         "filtered_records": 4,
-        "curated_records": 4,
-        "curated_by_language": {"Python": 3, "Rust": 1},
-        "curated_repo_count": 4,
+        "curated_records": 3,
+        "curated_by_language": {"Python": 2, "Rust": 1},
+        "curated_repo_count": 3,
     }
     assert report["verify"]["rust_sample_size"] == 1
     assert report["verify"]["rust_sample"] == [

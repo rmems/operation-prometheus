@@ -82,6 +82,8 @@ repository's own license and is not relicensed by this repository — see
 ## Run the test suite
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
 python -m pip install -r requirements.txt -r .github/requirements/open-swe-ingest.txt 'pytest==8.4.1'
 python -m pytest -q
 ```
