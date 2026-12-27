@@ -79,6 +79,25 @@ def test_verify_rejects_header_only_patches(cache):
     assert ingest.main(["--stage", "verify"]) == 1
 
 
+@pytest.mark.parametrize(
+    "patch",
+    [
+        "--- a/example\n+++ b/example\n@@ -1,2 +1,2 @@\n-old\n",
+        "--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new\n"
+        "@@ -3 +3 @@\n-old\n",
+    ],
+)
+def test_verify_rejects_incomplete_hunks(cache, patch):
+    python = record("Python", 0)
+    python["patch"] = patch
+    cache([python, record("Rust", 0)])
+
+    summary = ingest.stage_verify()
+    assert summary["failed_ids"] == ["python-00"]
+    assert summary["reason_totals"] == {"patch_is_unified_diff": 1}
+    assert ingest.main(["--stage", "verify"]) == 1
+
+
 @pytest.mark.parametrize("language, missing", [("Rust", "Python"), ("Python", "Rust")])
 def test_verify_reports_missing_language(cache, language, missing):
     cache([record(language, 0)])
