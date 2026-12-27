@@ -16,9 +16,11 @@ Each replay starts with an empty output directory.
   curation at two per language, so the `py` row stays filtered only.
 - The explicit PR URL for `py` identifies the repo after a rename. The
   other rows derive their PR URLs from the upstream repo and instance ID.
+  The eval row has an older instance-ID stem than its upstream repo.
 - `unresolved` shares the join and license of `py` and is dropped at filtering.
 - Verified lists `fixture/rs` and Lite lists `Fixture/LITE`. Both matched
-  repos go to `eval_only_swebench`. The first eight SHA-256 hex digits of
+  repos go to `eval_only_swebench`. Lite also lists an unrelated PR in the
+  same repo to distinguish repo overlap from instance overlap. The first eight SHA-256 hex digits of
   `fixture/py` and `fixture/eval-8`, taken modulo five, put them in `train`
   and `eval`, respectively.
 
