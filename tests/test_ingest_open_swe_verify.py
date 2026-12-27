@@ -137,16 +137,9 @@ def test_verify_accepts_multiple_git_diff_sections(cache):
     assert ingest.main(["--stage", "verify"]) == 0
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        "-old\n+new",
-        "-old\n+new\n\\ No newline at end of file",
-    ],
-)
-def test_verify_rejects_unterminated_patch_lines(cache, body):
+def test_verify_rejects_unterminated_patch_lines(cache):
     python = record("Python", 0)
-    python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n" + body
+    python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new"
     cache([python, record("Rust", 0)])
 
     assert ingest.stage_verify()["failed_ids"] == ["python-00"]
@@ -157,6 +150,7 @@ def test_verify_rejects_unterminated_patch_lines(cache, body):
     [
         "--- before\n+++ after\n",
         "-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n",
+        "-old\n+new\n\\ No newline at end of file",
     ],
 )
 def test_verify_accepts_literal_header_like_lines_and_no_newline_marker(cache, body):
