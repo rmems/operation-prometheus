@@ -260,7 +260,7 @@ def test_verify_checks_file_ranges_and_eof(cache, patch, passed):
 @pytest.mark.parametrize(
     "metadata",
     [
-        "new file mode 100644\nindex 0000..e69d\n",
+        "new file mode 100644\nindex 0000..e69de29\n",
         "deleted file mode 100644\nindex e69de29..0000000\n",
     ],
 )
@@ -361,6 +361,32 @@ def test_verify_checks_extended_text_headers(cache, header, passed):
     cache([python, record("Rust", 0)])
 
     assert ingest.stage_verify()["passed"] is passed
+
+
+def test_verify_accepts_binary_notice_alongside_text_hunk(cache):
+    python = record("Python", 0)
+    python["patch"] += (
+        "diff --git a/file.bin b/file.bin\nindex aaaa..bbbb 100644\n"
+        "Binary files a/file.bin and b/file.bin differ\n"
+    )
+    cache([python, record("Rust", 0)])
+
+    assert ingest.main(["--stage", "verify"]) == 0
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n@@ -3 +8 @@\n-old\n+new\n",
+        "--- /dev/null\n+++ b/a\n@@ -0,0 +7 @@\n+new\n",
+    ],
+)
+def test_verify_rejects_unequal_gaps_between_hunks(cache, patch):
+    python = record("Python", 0)
+    python["patch"] = patch
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["failed_ids"] == ["python-00"]
 
 
 def test_verify_rejects_context_only_hunks(cache):

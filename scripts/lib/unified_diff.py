@@ -7,11 +7,12 @@ _QUOTED_PATH = r'"(?:[^"\\\n]|\\[^\n])+"'
 _UNQUOTED_PATH = r'[^"\s](?:[^\n]*[^\s])?'
 _GIT_PATH = rf"(?:{_QUOTED_PATH}|{_UNQUOTED_PATH})"
 _GIT_HEADER = rf"diff --git {_GIT_PATH} {_GIT_PATH}\n"
+_INDEX = r"index [0-9a-f]{4,64}\.\.[0-9a-f]{4,64}(?: [0-7]{6})?\n"
 _MODE_PAIR = r"old mode [0-7]{6}\nnew mode [0-7]{6}\n"
 _FILE_HEADERS = re.compile(
     rf"^(?:{_GIT_HEADER}"
     r"(?P<metadata>(?:(?:old mode|new mode|new file mode|deleted file mode) [0-7]{6}\n|"
-    r"index [0-9a-f]{4,64}\.\.[0-9a-f]{4,64}(?: [0-7]{6})?\n|"
+    rf"{_INDEX}|"
     r"(?:similarity index|dissimilarity index|rename from|rename to|copy from|copy to)"
     r" [^\n]+\n)*))?"
     r"--- (?P<old>[^\S\n]*[^\s][^\n]*)\n"
@@ -30,8 +31,9 @@ _METADATA_ONLY = re.compile(
     _GIT_HEADER + rf"(?:{_MODE_PAIR}"
     rf"|(?:{_MODE_PAIR})?similarity index 100%\nrename from [^\n]+\nrename to [^\n]+\n"
     rf"|(?:{_MODE_PAIR})?similarity index 100%\ncopy from [^\n]+\ncopy to [^\n]+\n"
-    r"|new file mode [0-7]{6}\nindex (?P<new_zero>0{4,64})\.\.(?P<new_empty>[0-9a-f]{4,64})\n"
-    r"|deleted file mode [0-7]{6}\nindex (?P<old_empty>[0-9a-f]{4,64})\.\.(?P<old_zero>0{4,64})\n)"
+    rf"|(?:{_INDEX})?Binary files {_GIT_PATH} and {_GIT_PATH} differ\n"
+    r"|new file mode [0-7]{6}\nindex 0{4,64}\.\.(?P<new_empty>[0-9a-f]{4,64})\n"
+    r"|deleted file mode [0-7]{6}\nindex (?P<old_empty>[0-9a-f]{4,64})\.\.0{4,64}\n)"
     r"(?=diff --git |\Z)"
 )
 
@@ -81,6 +83,19 @@ def _range_follows(start: int, count: int, boundary: _RangeBoundary) -> bool:
     return start == minimum and count == 0 if closed else start >= minimum
 
 
+def _ranges_follow(
+    old: tuple[int, int],
+    new: tuple[int, int],
+    old_end: _RangeBoundary,
+    new_end: _RangeBoundary,
+) -> bool:
+    return (
+        old[0] - old_end[0] == new[0] - new_end[0]
+        and _range_follows(*old, old_end)
+        and _range_follows(*new, new_end)
+    )
+
+
 def _next_line(
     start: int, count: int, boundary: _RangeBoundary, terminated: bool
 ) -> _RangeBoundary:
@@ -104,9 +119,7 @@ def _consume_file(patch: str, header: re.Match[str]) -> int | None:
         return None
     while hunk is not None:
         old_range, new_range = _hunk_ranges(hunk)
-        if not _range_follows(*old_range, old_next) or not _range_follows(
-            *new_range, new_next
-        ):
+        if not _ranges_follow(old_range, new_range, old_next, new_next):
             return None
         end = _consume_file_hunk(
             patch, hunk.end(), (old_range[1], new_range[1]), git_file
@@ -197,9 +210,6 @@ def _metadata_only_end(patch: str, offset: int) -> int | None:
     empty_id = section["new_empty"] or section["old_empty"]
     if empty_id is None:
         return section.end()
-    zero_id = section["new_zero"] or section["old_zero"]
-    if len(empty_id) != len(zero_id):
-        return None
     if any(blob_id.startswith(empty_id) for blob_id in _EMPTY_BLOB_IDS):
         return section.end()
     return None
