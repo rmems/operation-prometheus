@@ -82,11 +82,11 @@ def test_verify_rejects_header_only_patches(cache):
 @pytest.mark.parametrize(
     "patch",
     [
-        "--- a/example\n+++ b/example\n@@ -1,2 +1,2 @@\n-old\n",
+        "--- a/example\n+++ b/example\n@@ -1,2 +1,2 @@\n-old",
         "--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new\n"
         "@@ -3 +3 @@\n-old\n",
         "--- a/first\n+++ b/first\n@@ -1,2 +1,2 @@\n-old\n+new\n"
-        "--- a/second\n+++ b/second\n@@ -1 +1 @@\n-old\n+new\n",
+        "--- a/second\n+++ b/second\n@@ -10 +10 @@\n-old\n+new\n",
         "--- a/example\n+++ b/example\n@@ -1," + "9" * 4301 + " +1 @@\n-old\n+new\n",
 
     ],
@@ -137,12 +137,12 @@ def test_verify_accepts_multiple_git_diff_sections(cache):
     assert ingest.main(["--stage", "verify"]) == 0
 
 
-def test_verify_rejects_unterminated_patch_lines(cache):
+def test_verify_accepts_complete_hunk_without_terminal_lf(cache):
     python = record("Python", 0)
     python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new"
     cache([python, record("Rust", 0)])
 
-    assert ingest.stage_verify()["failed_ids"] == ["python-00"]
+    assert ingest.main(["--stage", "verify"]) == 0
 
 
 @pytest.mark.parametrize(
@@ -156,6 +156,29 @@ def test_verify_rejects_unterminated_patch_lines(cache):
 def test_verify_accepts_literal_header_like_lines_and_no_newline_marker(cache, body):
     python = record("Python", 0)
     python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n" + body
+    cache([python, record("Rust", 0)])
+
+    assert ingest.main(["--stage", "verify"]) == 0
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\\ No newline at end of file\n-old\n+new\n",
+        "-old\n\\ No newline at end of file\n\\ No newline at end of file\n+new\n",
+    ],
+)
+def test_verify_rejects_orphan_no_newline_markers(cache, body):
+    python = record("Python", 0)
+    python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n" + body
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["failed_ids"] == ["python-00"]
+
+
+def test_verify_accepts_mode_change_alongside_text_hunk(cache):
+    python = record("Python", 0)
+    python["patch"] += "diff --git a/script b/script\nold mode 100644\nnew mode 100755\n"
     cache([python, record("Rust", 0)])
 
     assert ingest.main(["--stage", "verify"]) == 0
