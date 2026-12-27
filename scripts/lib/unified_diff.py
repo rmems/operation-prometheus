@@ -11,15 +11,21 @@ _FILE_HEADERS = re.compile(
     r"\+\+\+ (?P<new>[^\S\n]*[^\s][^\n]*)\n",
     re.MULTILINE,
 )
-_HUNK_HEADER = re.compile(r"@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@[^\n]*\n")
-_BODY_LINE = re.compile(r"([ +\-])[^\n]*\n(?:\\ No newline at end of file\n)?")
+_HUNK_HEADER = re.compile(
+    r"@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@[^\n]*\n"
+)
+_BODY_LINE = re.compile(r"([ +\-])[^\n]*\n(\\ No newline at end of file\n)?")
 _LINE_COUNTS = {" ": (1, 1), "-": (1, 0), "+": (0, 1)}
-_AMBIGUOUS_PLAIN_BOUNDARY = re.compile(r"^--- [^\n]+\n\+\+\+ [^\n]+\n(?=@@ )", re.MULTILINE)
+_AMBIGUOUS_PLAIN_BOUNDARY = re.compile(
+    r"^--- [^\n]+\n\+\+\+ [^\n]+\n(?=@@ )", re.MULTILINE
+)
 _METADATA_ONLY = re.compile(
     r"diff --git [^\n]+\n"
     r"(?:old mode [0-7]{6}\nnew mode [0-7]{6}\n"
     r"|similarity index 100%\nrename from [^\n]+\nrename to [^\n]+\n"
-    r"|similarity index 100%\ncopy from [^\n]+\ncopy to [^\n]+\n)"
+    r"|similarity index 100%\ncopy from [^\n]+\ncopy to [^\n]+\n"
+    r"|new file mode [0-7]{6}\nindex 0+\.\.(?:e69de29[0-9a-f]*|473a0f4[0-9a-f]*)\n"
+    r"|deleted file mode [0-7]{6}\nindex (?:e69de29[0-9a-f]*|473a0f4[0-9a-f]*)\.\.0+\n)"
     r"(?=diff --git |\Z)"
 )
 
@@ -34,37 +40,82 @@ def _consume_hunk(patch: str, offset: int, old: int, new: int) -> int | None:
         changed |= old_lines != new_lines
         old -= old_lines
         new -= new_lines
-        if min(old, new) < 0:
+        if not _valid_remaining_counts(match[2], (old_lines, new_lines), (old, new)):
             return None
         offset = match.end()
     return offset if changed else None
 
 
-def _hunk_ranges(header: re.Match[str]) -> tuple[int, int, int, int]:
+def _valid_remaining_counts(
+    marker: str | None, consumed: tuple[int, int], remaining: tuple[int, int]
+) -> bool:
+    if marker:
+        return all(count == 0 for used, count in zip(consumed, remaining) if used)
+    return min(remaining) >= 0
+
+
+def _hunk_range(start: str, size: str | None) -> tuple[int, int]:
+    count = int(size or "1")
+    return int(start) - bool(count), count
+
+
+def _hunk_ranges(header: re.Match[str]) -> tuple[tuple[int, int], tuple[int, int]]:
     old_start, old_count, new_start, new_count = header.groups()
-    return int(old_start), int(old_count or "1"), int(new_start), int(new_count or "1")
+    return _hunk_range(old_start, old_count), _hunk_range(new_start, new_count)
 
 
-def _consume_file(patch: str, offset: int, *, git_file: bool) -> int | None:
-    old_next = new_next = 0
-    header = _HUNK_HEADER.match(patch, offset)
-    if header is None:
+def _range_follows(start: int, count: int, minimum: int | None) -> bool:
+    return not count if minimum is None else start >= minimum
+
+
+def _next_line(
+    start: int, count: int, minimum: int | None, terminated: bool
+) -> int | None:
+    return None if minimum is None or terminated else start + count
+
+
+def _is_absent(path: str) -> bool:
+    return path.partition("\t")[0].strip() == "/dev/null"
+
+
+def _initial_line(path: str) -> int | None:
+    return None if _is_absent(path) else 0
+
+
+def _consume_file(patch: str, header: re.Match[str]) -> int | None:
+    offset = header.end()
+    old_next, new_next = _initial_line(header["old"]), _initial_line(header["new"])
+    git_file = patch.startswith("diff --git ", header.start())
+    hunk = _HUNK_HEADER.match(patch, offset)
+    if hunk is None:
         return None
-    while header is not None:
-        old_start, old_count, new_start, new_count = _hunk_ranges(header)
-        if old_start < old_next or new_start < new_next:
+    while hunk is not None:
+        old_range, new_range = _hunk_ranges(hunk)
+        if not _range_follows(*old_range, old_next) or not _range_follows(
+            *new_range, new_next
+        ):
             return None
-        end = _consume_file_hunk(patch, header.end(), (old_count, new_count), git_file)
+        end = _consume_file_hunk(
+            patch, hunk.end(), (old_range[1], new_range[1]), git_file
+        )
         if end is None:
             return None
+        old_eof, new_eof = _marked_sides(patch, hunk.end(), end)
+        old_next = _next_line(*old_range, old_next, old_eof)
+        new_next = _next_line(*new_range, new_next, new_eof)
         offset = end
-        old_next = old_start + old_count
-        new_next = new_start + new_count
-        header = _HUNK_HEADER.match(patch, offset)
+        hunk = _HUNK_HEADER.match(patch, offset)
     return offset
 
 
-def _consume_file_hunk(patch: str, start: int, counts: tuple[int, int], git_file: bool) -> int | None:
+def _marked_sides(patch: str, start: int, end: int) -> tuple[bool, bool]:
+    prefixes = {line[1] for line in _BODY_LINE.finditer(patch, start, end) if line[2]}
+    return bool(prefixes & {" ", "-"}), bool(prefixes & {" ", "+"})
+
+
+def _consume_file_hunk(
+    patch: str, start: int, counts: tuple[int, int], git_file: bool
+) -> int | None:
     end = _consume_hunk(patch, start, *counts)
     if end is None or git_file:
         return end
@@ -92,16 +143,17 @@ def has_unified_diff(patch: object) -> bool:
 
 
 def _mode_matches_path(metadata: str, mode: str, path: str) -> bool:
-    return (
-        not re.search(rf"^{mode} ", metadata, re.MULTILINE)
-        or path.partition("\t")[0].strip() == "/dev/null"
-    )
+    return not re.search(rf"^{mode} ", metadata, re.MULTILINE) or _is_absent(path)
 
 
 def _has_consistent_mode(header: re.Match[str]) -> bool:
     metadata = header["metadata"] or ""
-    return _mode_matches_path(metadata, "new file mode", header["old"]) and _mode_matches_path(
-        metadata, "deleted file mode", header["new"]
+    return all(
+        (
+            _mode_matches_path(metadata, "new file mode", header["old"]),
+            _mode_matches_path(metadata, "deleted file mode", header["new"]),
+            not (_is_absent(header["old"]) and _is_absent(header["new"])),
+        )
     )
 
 
@@ -116,7 +168,7 @@ def _consume_files(patch: str) -> bool:
         header = _FILE_HEADERS.match(patch, offset)
         if header is None or not _has_consistent_mode(header):
             return False
-        end = _consume_file(patch, header.end(), git_file=patch.startswith("diff --git ", offset))
+        end = _consume_file(patch, header)
         if end is None:
             return False
         found_text = True

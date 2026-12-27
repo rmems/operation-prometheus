@@ -29,7 +29,9 @@ def record(language, number):
 
 
 def test_verify_samples_both_languages_deterministically(cache):
-    records = [record(language, i) for language in ("Python", "Rust") for i in range(40)]
+    records = [
+        record(language, i) for language in ("Python", "Rust") for i in range(40)
+    ]
     cache(records)
     summary = ingest.stage_verify()
     cache(records[::-1])
@@ -83,12 +85,10 @@ def test_verify_rejects_header_only_patches(cache):
     "patch",
     [
         "--- a/example\n+++ b/example\n@@ -1,2 +1,2 @@\n-old",
-        "--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new\n"
-        "@@ -3 +3 @@\n-old\n",
+        "--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new\n@@ -3 +3 @@\n-old\n",
         "--- a/first\n+++ b/first\n@@ -1,2 +1,2 @@\n-old\n+new\n"
         "--- a/second\n+++ b/second\n@@ -10 +10 @@\n-old\n+new\n",
         "--- a/example\n+++ b/example\n@@ -1," + "9" * 4301 + " +1 @@\n-old\n+new\n",
-
     ],
 )
 def test_verify_rejects_incomplete_hunks(cache, patch):
@@ -178,7 +178,9 @@ def test_verify_rejects_orphan_no_newline_markers(cache, body):
 
 def test_verify_accepts_mode_change_alongside_text_hunk(cache):
     python = record("Python", 0)
-    python["patch"] += "diff --git a/script b/script\nold mode 100644\nnew mode 100755\n"
+    python["patch"] += (
+        "diff --git a/script b/script\nold mode 100644\nnew mode 100755\n"
+    )
     cache([python, record("Rust", 0)])
 
     assert ingest.main(["--stage", "verify"]) == 0
@@ -200,7 +202,10 @@ def test_verify_accepts_rename_alongside_text_hunk(cache):
     "mode, hunk",
     [
         ("new file mode 100644", "--- /dev/null\n+++ b/example\n@@ -0,0 +1 @@\n+new\n"),
-        ("deleted file mode 100644", "--- a/example\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"),
+        (
+            "deleted file mode 100644",
+            "--- a/example\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n",
+        ),
     ],
 )
 def test_verify_requires_dev_null_for_file_creation_and_deletion(cache, mode, hunk):
@@ -213,6 +218,57 @@ def test_verify_requires_dev_null_for_file_creation_and_deletion(cache, mode, hu
 
     python["patch"] = prefix + hunk
     cache([python, rust])
+    assert ingest.main(["--stage", "verify"]) == 0
+
+
+@pytest.mark.parametrize(
+    "patch, passed",
+    [
+        (
+            "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n@@ -2 +1,0 @@\n-old\n",
+            True,
+        ),
+        (
+            "--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n-old\n\\ No newline at end of file\n"
+            "-old\n+new\n+new\n",
+            False,
+        ),
+        (
+            "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n"
+            "@@ -3 +3 @@\n-old\n+new\n",
+            False,
+        ),
+        (
+            "--- /dev/null\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n",
+            False,
+        ),
+        (
+            "diff --git a/a b/a\nnew file mode 100644\ndeleted file mode 100644\n"
+            "--- /dev/null\n+++ /dev/null\n@@ -1 +1 @@\n-old\n+new\n",
+            False,
+        ),
+    ],
+)
+def test_verify_checks_file_ranges_and_eof(cache, patch, passed):
+    python = record("Python", 0)
+    python["patch"] = patch
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["passed"] is passed
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        "new file mode 100644\nindex 0000000..e69de29\n",
+        "deleted file mode 100644\nindex e69de29..0000000\n",
+    ],
+)
+def test_verify_accepts_empty_file_metadata_with_text_edit(cache, metadata):
+    python = record("Python", 0)
+    python["patch"] += "diff --git a/empty b/empty\n" + metadata
+    cache([python, record("Rust", 0)])
+
     assert ingest.main(["--stage", "verify"]) == 0
 
 
@@ -261,7 +317,9 @@ def test_all_reports_verification_failure_and_skips_split(cache, tmp_path, monke
         pytest.fail("split ran after failed verification")
 
     monkeypatch.setattr(
-        ingest, "STAGE_FUNCS", {"verify": ingest.stage_verify, "split": unexpected_split}
+        ingest,
+        "STAGE_FUNCS",
+        {"verify": ingest.stage_verify, "split": unexpected_split},
     )
 
     assert ingest.main(["--stage", "all"]) == 1
