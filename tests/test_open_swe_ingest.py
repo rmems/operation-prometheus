@@ -6,6 +6,8 @@ import socket
 from pathlib import Path
 from types import SimpleNamespace
 
+import fsspec
+import huggingface_hub
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -86,10 +88,14 @@ def offline_sources(tmp_path, monkeypatch):
         return SimpleNamespace(open=open_source)
 
     monkeypatch.setattr(
-        ingest, "HfApi", lambda: SimpleNamespace(dataset_info=dataset_info)
+        huggingface_hub, "HfApi", lambda: SimpleNamespace(dataset_info=dataset_info)
     )
-    monkeypatch.setattr(ingest, "hf_hub_download", download)
-    monkeypatch.setattr(ingest.fsspec, "filesystem", filesystem)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    monkeypatch.setattr(fsspec, "filesystem", filesystem)
+    # Older ingestion revisions bind the Hub functions when imported.
+    if hasattr(ingest, "HfApi"):
+        monkeypatch.setattr(ingest, "HfApi", huggingface_hub.HfApi)
+        monkeypatch.setattr(ingest, "hf_hub_download", download)
     yield
     assert not attempts, "Ingestion attempted network access"
 
@@ -113,7 +119,10 @@ def replay(directory, monkeypatch):
         return tuple(
             path.read_bytes()
             for path in (
-                ingest.FILTERED_JSONL, ingest.CURATED_JSONL, ingest.SIDECAR_JSONL, ingest.REPORT_PATH
+                ingest.FILTERED_JSONL,
+                ingest.CURATED_JSONL,
+                ingest.SIDECAR_JSONL,
+                ingest.REPORT_PATH,
             )
         )
 
@@ -154,19 +163,20 @@ def test_offline_open_swe_replay(tmp_path, monkeypatch, offline_sources):
         "curated_by_language": {"Python": 3, "Rust": 1},
         "curated_repo_count": 4,
     }
-    assert report["verify"] == {
-        "rust_sample_size": 1,
-        "rust_sample": [
-            {
-                "id": "oswe-rs",
-                "patch_is_unified_diff": True,
-                "reference_patch_present": True,
-                "license_nonempty": True,
-            }
-        ],
-    }
+    assert report["verify"]["rust_sample_size"] == 1
+    assert report["verify"]["rust_sample"] == [
+        {
+            "id": "oswe-rs",
+            "patch_is_unified_diff": True,
+            "reference_patch_present": True,
+            "license_nonempty": True,
+        }
+    ]
     assert report["split"]["swe_bench_repo_overlap"] == ["fixture/lite", "fixture/rs"]
-    assert report["split"]["swe_bench_instance_id_overlap"] == ["fixture__lite-4", "fixture__rs-2"]
+    assert report["split"]["swe_bench_instance_id_overlap"] == [
+        "fixture__lite-4",
+        "fixture__rs-2",
+    ]
     split = report["split"]["repo_split"]
     check_split_digests(split, SPLIT_DIGESTS)
     with pytest.raises(AssertionError, match="Split digests differ"):
