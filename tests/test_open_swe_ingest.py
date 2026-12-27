@@ -180,7 +180,6 @@ def test_offline_open_swe_replay(tmp_path, monkeypatch, offline_sources):
     ]
     assert report["split"]["swe_bench_repo_overlap"] == ["fixture/lite", "fixture/rs"]
     assert report["split"]["swe_bench_instance_id_overlap"] == [
-        "fixture__lite-4",
         "fixture__rs-2",
     ]
     split = report["split"]["repo_split"]

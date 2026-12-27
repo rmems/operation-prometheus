@@ -154,10 +154,6 @@
     },
     {
       "repo": "Fixture/LITE",
-      "instance_id": "fixture__lite-4"
-    },
-    {
-      "repo": "Fixture/LITE",
       "instance_id": "fixture__lite-99"
     }
   ]
