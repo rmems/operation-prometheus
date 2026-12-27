@@ -36,6 +36,7 @@ if str(_SCRIPTS) not in sys.path:
 
 from lib.quality import score_quality  # noqa: E402
 from lib.secrets import find_secrets  # noqa: E402
+from lib.unified_diff import has_unified_diff  # noqa: E402
 from validate_jsonl import HOME_PATH_RE  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -641,56 +642,11 @@ def _has_reference_evidence(validation: object) -> bool:
     )
 
 
-_UNIFIED_DIFF_FILES = re.compile(
-    r"^--- [^\S\r\n]*[^\s][^\r\n]*\r?\n"
-    r"\+\+\+ [^\S\r\n]*[^\s][^\r\n]*\r?\n"
-    r"(?=@@ )",
-    re.MULTILINE,
-)
-_UNIFIED_DIFF_HUNK = re.compile(
-    r"^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@[^\r\n]*",
-    re.MULTILINE,
-)
-
-
-def _hunk_has_declared_lines(lines, old_count: int, new_count: int) -> bool:
-    for line in lines:
-        if line == r"\ No newline at end of file":
-            continue
-        prefix = line[:1]
-        if prefix not in (" ", "-", "+"):
-            return False
-        old_count -= prefix != "+"
-        new_count -= prefix != "-"
-        if min(old_count, new_count) < 0:
-            return False
-        if old_count == new_count == 0:
-            return True
-    return False
-
-
-def _has_unified_diff(patch: object) -> bool:
-    if not isinstance(patch, str) or not _UNIFIED_DIFF_FILES.search(patch):
-        return False
-    lines = patch.splitlines()
-    return all(
-        match is not None
-        and _hunk_has_declared_lines(
-            islice(lines, index + 1, None),
-            int(match[1] or "1"),
-            int(match[2] or "1"),
-        )
-        for index, line in enumerate(lines)
-        if line.startswith("@@ ")
-        for match in [_UNIFIED_DIFF_HUNK.fullmatch(line)]
-    )
-
-
 def _check_record_evidence(record: dict) -> dict:
     patch = record.get("patch")
     license_name = record.get("license")
     return {
-        "patch_is_unified_diff": _has_unified_diff(patch),
+        "patch_is_unified_diff": has_unified_diff(patch),
         "reference_patch_present": _has_reference_evidence(record.get("validation")),
         "license_nonempty": isinstance(license_name, str) and bool(license_name.strip()),
     }

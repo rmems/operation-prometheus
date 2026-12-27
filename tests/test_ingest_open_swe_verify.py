@@ -98,6 +98,25 @@ def test_verify_rejects_incomplete_hunks(cache, patch):
     assert ingest.main(["--stage", "verify"]) == 1
 
 
+def test_verify_rejects_context_only_hunks(cache):
+    python = record("Python", 0)
+    python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n unchanged\n"
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["failed_ids"] == ["python-00"]
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n"])
+def test_verify_preserves_form_feeds_within_diff_lines(cache, ending):
+    python = record("Python", 0)
+    python["patch"] = ending.join(
+        ["--- a/example", "+++ b/example", "@@ -1 +1 @@", "-old\ftext", "+new", ""]
+    )
+    cache([python, record("Rust", 0)])
+
+    assert ingest.main(["--stage", "verify"]) == 0
+
+
 @pytest.mark.parametrize("language, missing", [("Rust", "Python"), ("Python", "Rust")])
 def test_verify_reports_missing_language(cache, language, missing):
     cache([record(language, 0)])
