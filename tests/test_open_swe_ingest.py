@@ -18,8 +18,8 @@ JOIN_FILE = "data/train-00000-of-00001.parquet"
 HOLDOUT_FILE = "test/fixture.parquet"
 SPLIT_DIGESTS = {
     "train": "b79a9846d84b1419ca04790c31269e2883d5c6e9aa625a9a5a7d597780df1c8b",
-    "eval": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "eval_only_swebench": "8fdb3041d78cfc147365c5ba8cfd0dbe886a6cd1eda48cb39e0718b6de932197",
+    "eval": "da8b7313ccce7caba9a998e4d6809e7b43ca8cc0227961edbba6b6ccd29513c3",
+    "eval_only_swebench": "9910d51d4c033f90b7a0854a3fd18a1ede82cfb5e5e19e346c36019142104eb1",
 }
 
 
@@ -112,7 +112,9 @@ def replay(directory, monkeypatch):
         assert ingest.main(["--stage", "all"]) == 0
         return tuple(
             path.read_bytes()
-            for path in (ingest.CURATED_JSONL, ingest.SIDECAR_JSONL, ingest.REPORT_PATH)
+            for path in (
+                ingest.FILTERED_JSONL, ingest.CURATED_JSONL, ingest.SIDECAR_JSONL, ingest.REPORT_PATH
+            )
         )
 
 
@@ -131,25 +133,26 @@ def test_offline_open_swe_replay(tmp_path, monkeypatch, offline_sources):
     second = replay(tmp_path / "second", monkeypatch)
     assert first == second
 
-    curated, sidecar, report_bytes = first
+    filtered, curated, sidecar, report_bytes = first
     assert curated == (FIXTURE / "curated.jsonl").read_bytes()
+    assert filtered == sidecar
     assert sidecar == (FIXTURE / "sidecar.jsonl").read_bytes()
     report = json.loads(report_bytes)
-    assert report["census"]["total_rows"] == 3
+    assert report["census"]["total_rows"] == 5
     assert report["filter"] == {
-        "total": 3,
-        "resolved": 2,
+        "total": 5,
+        "resolved": 4,
         "excluded_not_resolved": 1,
         "excluded_instance_cap": 0,
-        "candidates": 2,
-        "distinct_instances": 2,
+        "candidates": 4,
+        "distinct_instances": 4,
     }
-    assert report["records"] == {"records": 2}
+    assert report["records"] == {"records": 4}
     assert report["curate"] == {
-        "filtered_records": 2,
-        "curated_records": 2,
-        "curated_by_language": {"Python": 1, "Rust": 1},
-        "curated_repo_count": 2,
+        "filtered_records": 4,
+        "curated_records": 4,
+        "curated_by_language": {"Python": 3, "Rust": 1},
+        "curated_repo_count": 4,
     }
     assert report["verify"] == {
         "rust_sample_size": 1,
@@ -162,8 +165,8 @@ def test_offline_open_swe_replay(tmp_path, monkeypatch, offline_sources):
             }
         ],
     }
-    assert report["split"]["swe_bench_repo_overlap"] == ["fixture/rs"]
-    assert report["split"]["swe_bench_instance_id_overlap"] == ["fixture__rs-2"]
+    assert report["split"]["swe_bench_repo_overlap"] == ["fixture/lite", "fixture/rs"]
+    assert report["split"]["swe_bench_instance_id_overlap"] == ["fixture__lite-4", "fixture__rs-2"]
     split = report["split"]["repo_split"]
     check_split_digests(split, SPLIT_DIGESTS)
     with pytest.raises(AssertionError, match="Split digests differ"):

@@ -11,12 +11,15 @@ After dependency installation, the test blocks socket and DNS access and maps
 the pinned dataset requests to local Parquet files built from `inputs.json`.
 Each replay starts with an empty output directory.
 
-- `py` and `rs` are resolved, permissively licensed traces with upstream joins
-  and one-line model patches. Both enter the curated output.
-- `unresolved` has the same join and license as `py` but is dropped at filtering.
-- Verified lists `fixture/rs`, so it goes to `eval_only_swebench`. Lite lists an
-  unrelated repo. The first eight hex digits of SHA-256 of `fixture/py`, taken
-  modulo five, put it in `train`. The `eval` bucket is empty.
+- Four resolved, permissively licensed traces have upstream joins and
+  one-line model patches. All four appear in filtered and curated output.
+- The explicit PR URL for `py` identifies the repo after a rename. The
+  other rows derive their PR URLs from the upstream repo and instance ID.
+- `unresolved` shares the join and license of `py` and is dropped at filtering.
+- Verified lists `fixture/rs` and Lite lists `Fixture/LITE`. Both matched
+  repos go to `eval_only_swebench`. The first eight SHA-256 hex digits of
+  `fixture/py` and `fixture/eval-8`, taken modulo five, put them in `train`
+  and `eval`, respectively.
 
 The expected JSONL files are derived from the synthetic rows and the output
 schema independently of the ingestion script. The sidecar includes the base

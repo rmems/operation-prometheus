@@ -53,12 +53,48 @@
           "name": "Fixture Teacher"
         }
       }
+    },
+    {
+      "instance_id": "fixture__eval-8-3",
+      "repo": "fixture/eval-8",
+      "license": "MIT",
+      "language": "python",
+      "resolved": 1,
+      "trajectory_id": "eval-8",
+      "hf_dataset_name": "swe-rebench-v2",
+      "metadata": {
+        "category": "bug-fix",
+        "model_patch": {
+          "patch": "diff --git a/counter.py b/counter.py\n--- a/counter.py\n+++ b/counter.py\n@@ -1 +1 @@\n-return 0\n+return 1\n"
+        },
+        "teacher_model": {
+          "name": "Fixture Teacher"
+        }
+      }
+    },
+    {
+      "instance_id": "fixture__lite-4",
+      "repo": "fixture/lite",
+      "license": "MIT",
+      "language": "python",
+      "resolved": 1,
+      "trajectory_id": "lite",
+      "hf_dataset_name": "swe-rebench-v2",
+      "metadata": {
+        "category": "bug-fix",
+        "model_patch": {
+          "patch": "diff --git a/counter.py b/counter.py\n--- a/counter.py\n+++ b/counter.py\n@@ -1 +1 @@\n-return 0\n+return 1\n"
+        },
+        "teacher_model": {
+          "name": "Fixture Teacher"
+        }
+      }
     }
   ],
   "upstream": [
     {
       "instance_id": "fixture__py-1",
-      "repo": "fixture/py",
+      "repo": "fixture/old-py",
       "base_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "created_at": "2025-01-02 03:04:05",
       "problem_statement": "Make the Python counter return one.",
@@ -77,7 +113,31 @@
       "patch": "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-    0\n+    1\n",
       "test_patch": "Synthetic test evidence",
       "meta": {
-        "pr_url": "https://github.com/fixture/rs/pull/2"
+        "pr_url": null
+      }
+    },
+    {
+      "instance_id": "fixture__eval-8-3",
+      "repo": "fixture/eval-8",
+      "base_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "created_at": "2025-01-02 03:04:05",
+      "problem_statement": "Make the Python counter return one.",
+      "patch": "diff --git a/counter.py b/counter.py\n--- a/counter.py\n+++ b/counter.py\n@@ -1 +1 @@\n-return 0\n+return 1\n",
+      "test_patch": "Synthetic test evidence",
+      "meta": {
+        "pr_url": null
+      }
+    },
+    {
+      "instance_id": "fixture__lite-4",
+      "repo": "fixture/lite",
+      "base_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "created_at": "2025-01-02 03:04:05",
+      "problem_statement": "Make the Python counter return one.",
+      "patch": "diff --git a/counter.py b/counter.py\n--- a/counter.py\n+++ b/counter.py\n@@ -1 +1 @@\n-return 0\n+return 1\n",
+      "test_patch": "Synthetic test evidence",
+      "meta": {
+        "pr_url": null
       }
     }
   ],
@@ -91,6 +151,10 @@
     {
       "repo": "fixture/unrelated",
       "instance_id": "fixture__unrelated-3"
+    },
+    {
+      "repo": "Fixture/LITE",
+      "instance_id": "fixture__lite-4"
     }
   ]
 }
