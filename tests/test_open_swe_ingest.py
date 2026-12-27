@@ -149,6 +149,11 @@ def test_offline_open_swe_replay(tmp_path, monkeypatch, offline_sources):
     assert sidecar == (FIXTURE / "sidecar.jsonl").read_bytes()
     report = json.loads(report_bytes)
     assert report["census"]["total_rows"] == 5
+    assert report["census"]["files"][SOURCE_FILE]["by_language_resolved"] == {
+        "python|1": 3,
+        "python|0": 1,
+        "rust|1": 1,
+    }
     assert report["filter"] == {
         "total": 5,
         "resolved": 4,
