@@ -4,13 +4,15 @@ import hashlib
 import re
 
 _QUOTED_PATH = r'"(?:[^"\\\n]|\\[^\n])+"'
-_GIT_HEADER = rf"diff --git (?:{_QUOTED_PATH}|a/[^\n]+) (?:{_QUOTED_PATH}|b/[^\n]+)\n"
+_UNQUOTED_PATH = r'[^"\s](?:[^\n]*[^\s])?'
+_GIT_PATH = rf"(?:{_QUOTED_PATH}|{_UNQUOTED_PATH})"
+_GIT_HEADER = rf"diff --git {_GIT_PATH} {_GIT_PATH}\n"
 _MODE_PAIR = r"old mode [0-7]{6}\nnew mode [0-7]{6}\n"
 _FILE_HEADERS = re.compile(
     rf"^(?:{_GIT_HEADER}"
     r"(?P<metadata>(?:(?:old mode|new mode|new file mode|deleted file mode) [0-7]{6}\n|"
-    r"(?:index|"
-    r"similarity index|dissimilarity index|rename from|rename to|copy from|copy to)"
+    r"index [0-9a-f]{4,64}\.\.[0-9a-f]{4,64}(?: [0-7]{6})?\n|"
+    r"(?:similarity index|dissimilarity index|rename from|rename to|copy from|copy to)"
     r" [^\n]+\n)*))?"
     r"--- (?P<old>[^\S\n]*[^\s][^\n]*)\n"
     r"\+\+\+ (?P<new>[^\S\n]*[^\s][^\n]*)\n",
@@ -34,7 +36,7 @@ _METADATA_ONLY = re.compile(
 )
 
 _EMPTY_BLOB_IDS = (
-    hashlib.sha1(b"blob 0\0").hexdigest(),
+    hashlib.sha1(b"blob 0\0", usedforsecurity=False).hexdigest(),
     hashlib.sha256(b"blob 0\0").hexdigest(),
 )
 _RangeBoundary = tuple[int, bool]
@@ -168,6 +170,26 @@ def _has_consistent_mode(header: re.Match[str]) -> bool:
     )
 
 
+def _matches_metadata_path(path: str, declared: str) -> bool:
+    filename = path.partition("\t")[0].strip().strip('"')
+    declared = declared.strip('"')
+    return filename == declared or filename.endswith("/" + declared)
+
+
+def _has_consistent_move(header: re.Match[str]) -> bool:
+    for match in re.finditer(
+        r"^(?:rename|copy) (from|to) ([^\n]+)", header["metadata"] or "", re.MULTILINE
+    ):
+        side = "old" if match[1] == "from" else "new"
+        if not _matches_metadata_path(header[side], match[2]):
+            return False
+    return True
+
+
+def _valid_file_header(header: re.Match[str]) -> bool:
+    return _has_consistent_mode(header) and _has_consistent_move(header)
+
+
 def _metadata_only_end(patch: str, offset: int) -> int | None:
     section = _METADATA_ONLY.match(patch, offset)
     if section is None:
@@ -192,7 +214,7 @@ def _consume_files(patch: str) -> bool:
             offset = metadata_end
             continue
         header = _FILE_HEADERS.match(patch, offset)
-        if header is None or not _has_consistent_mode(header):
+        if header is None or not _valid_file_header(header):
             return False
         end = _consume_file(patch, header)
         if end is None:

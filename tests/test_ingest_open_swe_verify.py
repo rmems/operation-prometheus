@@ -347,6 +347,22 @@ def test_verify_requires_git_header_for_ambiguous_plain_hunk_boundary(cache):
     assert ingest.main(["--stage", "verify"]) == 0
 
 
+@pytest.mark.parametrize(
+    "header, passed",
+    [
+        ("diff --git example example\n", True),
+        ("diff --git a/example b/example\nindex aaaa..bbbb garbage\n", False),
+        ("diff --git a/example b/example\nrename from y\nrename to z\n", False),
+    ],
+)
+def test_verify_checks_extended_text_headers(cache, header, passed):
+    python = record("Python", 0)
+    python["patch"] = header + python["patch"]
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["passed"] is passed
+
+
 def test_verify_rejects_context_only_hunks(cache):
     python = record("Python", 0)
     python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n unchanged\n"
