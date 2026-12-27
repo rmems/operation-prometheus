@@ -272,6 +272,40 @@ def test_verify_accepts_empty_file_metadata_with_text_edit(cache, metadata):
     assert ingest.main(["--stage", "verify"]) == 0
 
 
+@pytest.mark.parametrize(
+    "git_header, metadata, passed",
+    [
+        (
+            'diff --git "a/old.py" "b/new.py"\n',
+            "old mode 100644\nnew mode 100755\n"
+            "similarity index 100%\nrename from old.py\nrename to new.py\n",
+            True,
+        ),
+        (
+            "diff --git bogus\n",
+            "similarity index 100%\nrename from old.py\nrename to new.py\n",
+            False,
+        ),
+        (
+            "diff --git a/example b/example\n",
+            "old mode garbage\nnew mode garbage\n",
+            False,
+        ),
+    ],
+)
+def test_verify_checks_git_headers_and_modes(cache, git_header, metadata, passed):
+    python = record("Python", 0)
+    if "rename from" in metadata:
+        python["patch"] = (
+            git_header + metadata + "diff --git a/example b/example\n" + python["patch"]
+        )
+    else:
+        python["patch"] = git_header + metadata + python["patch"]
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["passed"] is passed
+
+
 def test_verify_rejects_context_only_hunks(cache):
     python = record("Python", 0)
     python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n unchanged\n"

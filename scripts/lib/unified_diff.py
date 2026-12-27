@@ -2,9 +2,13 @@
 
 import re
 
+_QUOTED_PATH = r'"(?:[^"\\\n]|\\[^\n])+"'
+_GIT_HEADER = rf"diff --git (?:{_QUOTED_PATH}|a/[^\n]+) (?:{_QUOTED_PATH}|b/[^\n]+)\n"
+_MODE_PAIR = r"old mode [0-7]{6}\nnew mode [0-7]{6}\n"
 _FILE_HEADERS = re.compile(
-    r"^(?:diff --git [^\n]+\n"
-    r"(?P<metadata>(?:(?:index|old mode|new mode|new file mode|deleted file mode|"
+    rf"^(?:{_GIT_HEADER}"
+    r"(?P<metadata>(?:(?:old mode|new mode|new file mode|deleted file mode) [0-7]{6}\n|"
+    r"(?:index|"
     r"similarity index|dissimilarity index|rename from|rename to|copy from|copy to)"
     r" [^\n]+\n)*))?"
     r"--- (?P<old>[^\S\n]*[^\s][^\n]*)\n"
@@ -20,10 +24,9 @@ _AMBIGUOUS_PLAIN_BOUNDARY = re.compile(
     r"^--- [^\n]+\n\+\+\+ [^\n]+\n(?=@@ )", re.MULTILINE
 )
 _METADATA_ONLY = re.compile(
-    r"diff --git [^\n]+\n"
-    r"(?:old mode [0-7]{6}\nnew mode [0-7]{6}\n"
-    r"|similarity index 100%\nrename from [^\n]+\nrename to [^\n]+\n"
-    r"|similarity index 100%\ncopy from [^\n]+\ncopy to [^\n]+\n"
+    _GIT_HEADER + rf"(?:{_MODE_PAIR}"
+    rf"|(?:{_MODE_PAIR})?similarity index 100%\nrename from [^\n]+\nrename to [^\n]+\n"
+    rf"|(?:{_MODE_PAIR})?similarity index 100%\ncopy from [^\n]+\ncopy to [^\n]+\n"
     r"|new file mode [0-7]{6}\nindex 0+\.\.(?:e69de29[0-9a-f]*|473a0f4[0-9a-f]*)\n"
     r"|deleted file mode [0-7]{6}\nindex (?:e69de29[0-9a-f]*|473a0f4[0-9a-f]*)\.\.0+\n)"
     r"(?=diff --git |\Z)"
