@@ -4,7 +4,7 @@ import hashlib
 import re
 
 _QUOTED_PATH = r'"(?:[^"\\\n]|\\[^\n])+"'
-_UNQUOTED_PATH = r'[^"\s](?:[^\n]*[^\s])?'
+_UNQUOTED_PATH = r'[^"\s][^\n]*'
 _GIT_PATH = rf"(?:{_QUOTED_PATH}|{_UNQUOTED_PATH})"
 _GIT_HEADER = rf"diff --git (?P<git_paths>{_GIT_PATH} {_GIT_PATH})\n"
 _INDEX = r"index [0-9a-f]{4,64}\.\.[0-9a-f]{4,64}(?: [0-7]{6})?\n"
@@ -27,12 +27,17 @@ _LINE_COUNTS = {" ": (1, 1), "-": (1, 0), "+": (0, 1)}
 _AMBIGUOUS_PLAIN_BOUNDARY = re.compile(
     r"^--- [^\n]+\n\+\+\+ [^\n]+\n(?=@@ )", re.MULTILINE
 )
+_BASE85 = r"[0-9A-Za-z!#$%&()*+;<=>?@^_`{|}~\-]"
+_BINARY_ROW = re.compile(rf"([A-Za-z])({_BASE85}+)\n")
+_BINARY_BLOCK = rf"(?:literal|delta) [0-9]+\n(?:[A-Za-z]{_BASE85}+\n)+\n"
 _METADATA_ONLY = re.compile(
     _GIT_HEADER + rf"(?:{_MODE_PAIR}"
     rf"|(?:{_MODE_PAIR})?similarity index 100%\nrename from [^\n]+\nrename to [^\n]+\n"
     rf"|(?:{_MODE_PAIR})?similarity index 100%\ncopy from [^\n]+\ncopy to [^\n]+\n"
     rf"|(?:(?P<binary_mode>new file mode|deleted file mode) [0-7]{{6}}\n|{_MODE_PAIR})?"
-    rf"(?:{_INDEX})?Binary files (?P<binary_old>{_GIT_PATH}) and (?P<binary_new>{_GIT_PATH}) differ\n"
+    rf"(?:{_INDEX})?Binary files (?P<binary_paths>[^\n]+) differ\n"
+    rf"|(?:(?:new file mode|deleted file mode) [0-7]{{6}}\n|{_MODE_PAIR})?"
+    rf"{_INDEX}GIT binary patch\n(?P<binary_payload>(?:{_BINARY_BLOCK}){{1,2}})"
     r"|new file mode [0-7]{6}\nindex 0{4,64}\.\.(?P<new_empty>[0-9a-f]{4,64})\n"
     r"|deleted file mode [0-7]{6}\nindex (?P<old_empty>[0-9a-f]{4,64})\.\.0{4,64}\n)"
     r"(?=diff --git |\Z)"
@@ -204,40 +209,67 @@ def _valid_file_header(header: re.Match[str]) -> bool:
     return _has_consistent_mode(header) and _has_consistent_move(header)
 
 
-def _git_path_pairs(paths: str):
-    for separator in re.finditer(" ", paths):
-        yield paths[: separator.start()].strip('"'), paths[separator.end() :].strip('"')
+def _path_pairs(paths: str, delimiter: str = " "):
+    for separator in re.finditer(delimiter, paths):
+        old, new = paths[: separator.start()], paths[separator.end() :]
+        if re.fullmatch(_GIT_PATH, old) and re.fullmatch(_GIT_PATH, new):
+            yield old.strip('"'), new.strip('"')
 
 
 def _same_file_paths(old: str, new: str) -> bool:
-    if old == new:
-        return True
-    _, old_sep, old_tail = old.partition("/")
-    _, new_sep, new_tail = new.partition("/")
-    return bool(old_sep and new_sep and old_tail == new_tail)
+    # Custom Git prefixes can be empty or contain multiple components.
+    return (
+        old == new
+        or old.endswith("/" + new)
+        or new.endswith("/" + old)
+        or (
+            "/" in old and "/" in new and old.rsplit("/", 1)[1] == new.rsplit("/", 1)[1]
+        )
+    )
+
+
+def _matches_binary_pair(
+    notice: tuple[str, str], git: tuple[str, str], mode: str | None
+) -> bool:
+    if mode == "new file mode":
+        return notice == ("/dev/null", git[1]) and _same_file_paths(*git)
+    if mode == "deleted file mode":
+        return notice == (git[0], "/dev/null") and _same_file_paths(*git)
+    return notice == git and "/dev/null" not in notice
 
 
 def _valid_binary_notice(section: re.Match[str]) -> bool:
-    old = section["binary_old"].strip('"')
-    new = section["binary_new"].strip('"')
-    absent_pair = (_is_absent(old), _is_absent(new))
-    expected = (
-        section["binary_mode"] == "new file mode",
-        section["binary_mode"] == "deleted file mode",
+    git_pairs = tuple(_path_pairs(section["git_paths"]))
+    return any(
+        _matches_binary_pair(notice, git, section["binary_mode"])
+        for notice in _path_pairs(section["binary_paths"], " and ")
+        for git in git_pairs
     )
-    return absent_pair == expected and any(
-        (expected[0] or old == git_old) and (expected[1] or new == git_new)
-        for git_old, git_new in _git_path_pairs(section["git_paths"])
+
+
+def _binary_row_size(prefix: str) -> int:
+    return (
+        ord(prefix) - ord("A") + 1 if prefix.isupper() else ord(prefix) - ord("a") + 27
+    )
+
+
+def _valid_binary_payload(payload: str) -> bool:
+    # Each encoded row uses five characters per four bytes, with padding.
+    return all(
+        len(data) == 5 * ((_binary_row_size(prefix) + 3) // 4)
+        for prefix, data in _BINARY_ROW.findall(payload)
     )
 
 
 def _has_valid_nonempty_metadata(section: re.Match[str]) -> bool:
-    if section["binary_old"] is not None:
+    if section["binary_paths"] is not None:
         return _valid_binary_notice(section)
+    if section["binary_payload"] is not None:
+        return _valid_binary_payload(section["binary_payload"])
     if "\nsimilarity index " in section[0]:
         return True
     return any(
-        _same_file_paths(old, new) for old, new in _git_path_pairs(section["git_paths"])
+        _same_file_paths(old, new) for old, new in _path_pairs(section["git_paths"])
     )
 
 

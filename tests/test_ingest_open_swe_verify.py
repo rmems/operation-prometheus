@@ -428,6 +428,57 @@ def test_verify_preserves_trailing_spaces_in_rename_paths(cache):
     assert ingest.main(["--stage", "verify"]) == 0
 
 
+@pytest.mark.parametrize(
+    "section, passed",
+    [
+        (
+            "diff --git a/example  b/example \n"
+            "--- a/example \t\n+++ b/example \t\n@@ -1 +1 @@\n-old\n+new\n",
+            True,
+        ),
+        (
+            "diff --git a/example   \n"
+            "--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new\n",
+            False,
+        ),
+        (
+            "diff --git a/rock and roll.bin b/rock and roll.bin\n"
+            "Binary files a/rock and roll.bin and b/rock and roll.bin differ\n",
+            True,
+        ),
+        (
+            "diff --git left/tree/tool.sh right/tool.sh\nold mode 100644\nnew mode 100755\n",
+            True,
+        ),
+        (
+            "diff --git a/other.bin b/file.bin\nnew file mode 100644\n"
+            "Binary files /dev/null and b/file.bin differ\n",
+            False,
+        ),
+        (
+            "diff --git a/file.bin b/other.bin\ndeleted file mode 100644\n"
+            "Binary files a/file.bin and /dev/null differ\n",
+            False,
+        ),
+        # git diff --no-index --binary /dev/null fixture.bin (three binary bytes)
+        (
+            "diff --git a/fixture.bin b/fixture.bin\nnew file mode 100644\nindex 0000000000000000000000000000000000000000..494b1410a95b9ef0a980c33411fbf7d564472741\nGIT binary patch\nliteral 3\nKcmZQz{0{&D1OWj6\n\nliteral 0\nHcmV?d00001\n\n",
+            True,
+        ),
+        (
+            "diff --git a/fixture.bin b/fixture.bin\nnew file mode 100644\nindex 0000000000000000000000000000000000000000..494b1410a95b9ef0a980c33411fbf7d564472741\nGIT binary patch\nliteral 3\nzcmZQz{0{&D1OWj6\n\nliteral 0\nHcmV?d00001\n\n",
+            False,
+        ),
+    ],
+)
+def test_verify_checks_git_path_boundaries_and_binary_payloads(cache, section, passed):
+    python = record("Python", 0)
+    python["patch"] += section
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["passed"] is passed
+
+
 def test_verify_rejects_context_only_hunks(cache):
     python = record("Python", 0)
     python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n unchanged\n"
