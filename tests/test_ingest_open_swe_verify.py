@@ -117,6 +117,14 @@ def test_verify_rejects_unconsumed_diff_lines(cache, suffix):
     assert ingest.stage_verify()["failed_ids"] == ["python-00"]
 
 
+def test_verify_rejects_incomplete_file_before_valid_diff(cache):
+    python = record("Python", 0)
+    python["patch"] = "diff --git a/broken b/broken\n--- a/broken\n" + python["patch"]
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["failed_ids"] == ["python-00"]
+
+
 def test_verify_accepts_multiple_git_diff_sections(cache):
     python = record("Python", 0)
     python["patch"] += (

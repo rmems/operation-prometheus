@@ -63,14 +63,10 @@ def _consume_file(patch: str, offset: int) -> int | None:
 
 def has_unified_diff(patch: object) -> bool:
     """Accept complete textual file diffs without applying them."""
-    if not isinstance(patch, str):
-        return False
-    normalized = patch.replace("\r\n", "\n")
-    first = _FILE_HEADERS.search(normalized)
-    if first is None:
+    if not isinstance(patch, str) or not patch:
         return False
     try:
-        return _consume_files(normalized, first.start())
+        return _consume_files(patch.replace("\r\n", "\n"), 0)
     except ValueError:
         # A malformed decimal field can exceed Python's integer parsing limit.
         return False
