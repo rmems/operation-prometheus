@@ -184,6 +184,26 @@ def test_verify_accepts_mode_change_alongside_text_hunk(cache):
     assert ingest.main(["--stage", "verify"]) == 0
 
 
+@pytest.mark.parametrize(
+    "mode, hunk",
+    [
+        ("new file mode 100644", "--- /dev/null\n+++ b/example\n@@ -0,0 +1 @@\n+new\n"),
+        ("deleted file mode 100644", "--- a/example\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"),
+    ],
+)
+def test_verify_requires_dev_null_for_file_creation_and_deletion(cache, mode, hunk):
+    python = record("Python", 0)
+    prefix = f"diff --git a/example b/example\n{mode}\n"
+    python["patch"] = prefix + python["patch"]
+    rust = record("Rust", 0)
+    cache([python, rust])
+    assert ingest.stage_verify()["failed_ids"] == ["python-00"]
+
+    python["patch"] = prefix + hunk
+    cache([python, rust])
+    assert ingest.main(["--stage", "verify"]) == 0
+
+
 def test_verify_rejects_context_only_hunks(cache):
     python = record("Python", 0)
     python["patch"] = "--- a/example\n+++ b/example\n@@ -1 +1 @@\n unchanged\n"

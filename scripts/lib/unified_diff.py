@@ -4,11 +4,11 @@ import re
 
 _FILE_HEADERS = re.compile(
     r"^(?:diff --git [^\n]+\n"
-    r"(?:(?:index|old mode|new mode|new file mode|deleted file mode|"
+    r"(?P<metadata>(?:(?:index|old mode|new mode|new file mode|deleted file mode|"
     r"similarity index|dissimilarity index|rename from|rename to|copy from|copy to)"
-    r" [^\n]+\n)*)?"
-    r"--- [^\S\n]*[^\s][^\n]*\n"
-    r"\+\+\+ [^\S\n]*[^\s][^\n]*\n",
+    r" [^\n]+\n)*))?"
+    r"--- (?P<old>[^\S\n]*[^\s][^\n]*)\n"
+    r"\+\+\+ (?P<new>[^\S\n]*[^\s][^\n]*)\n",
     re.MULTILINE,
 )
 _HUNK_HEADER = re.compile(r"@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@[^\n]*\n")
@@ -50,7 +50,7 @@ def _consume_file(patch: str, offset: int, *, git_file: bool) -> int | None:
         old_start, old_count, new_start, new_count = _hunk_ranges(header)
         if old_start < old_next or new_start < new_next:
             return None
-        end = _consume_file_hunk(patch, header.end(), old_count, new_count, git_file)
+        end = _consume_file_hunk(patch, header.end(), (old_count, new_count), git_file)
         if end is None:
             return None
         offset = end
@@ -60,8 +60,8 @@ def _consume_file(patch: str, offset: int, *, git_file: bool) -> int | None:
     return offset
 
 
-def _consume_file_hunk(patch: str, start: int, old: int, new: int, git_file: bool) -> int | None:
-    end = _consume_hunk(patch, start, old, new)
+def _consume_file_hunk(patch: str, start: int, counts: tuple[int, int], git_file: bool) -> int | None:
+    end = _consume_hunk(patch, start, *counts)
     if end is None or git_file:
         return end
     # Plain header-like changes followed by a new hunk may instead be the
@@ -86,6 +86,15 @@ def has_unified_diff(patch: object) -> bool:
         return False
 
 
+def _has_consistent_mode(header: re.Match[str]) -> bool:
+    metadata = header["metadata"] or ""
+    for mode, side in (("new file mode", "old"), ("deleted file mode", "new")):
+        if re.search(rf"^{mode} ", metadata, re.MULTILINE):
+            if header[side].partition("\t")[0].strip() != "/dev/null":
+                return False
+    return True
+
+
 def _consume_files(patch: str) -> bool:
     offset = 0
     found_text = False
@@ -95,7 +104,7 @@ def _consume_files(patch: str) -> bool:
             offset = mode.end()
             continue
         header = _FILE_HEADERS.match(patch, offset)
-        if header is None:
+        if header is None or not _has_consistent_mode(header):
             return False
         end = _consume_file(patch, header.end(), git_file=patch.startswith("diff --git ", offset))
         if end is None:
