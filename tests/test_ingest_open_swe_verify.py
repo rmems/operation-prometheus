@@ -1,0 +1,101 @@
+"""Offline checks for the sampled Open-SWE evidence gate."""
+
+import json
+
+import pytest
+
+import ingest_open_swe_traces as ingest
+
+
+@pytest.fixture
+def cache(tmp_path, monkeypatch):
+    path = tmp_path / "records.json"
+    monkeypatch.setattr(ingest, "RECORDS_PATH", path)
+
+    def write(records):
+        path.write_text(json.dumps({"records": records}), encoding="utf-8")
+
+    return write
+
+
+def record(language, number):
+    return {
+        "id": f"{language.lower()}-{number:02}",
+        "language": language,
+        "patch": "--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new\n",
+        "validation": [{"detail": "test_patch present; reference_patch present"}],
+        "license": "MIT",
+    }
+
+
+def test_verify_samples_both_languages_deterministically(cache):
+    records = [record(language, i) for language in ("Python", "Rust") for i in range(40)]
+    cache(records)
+    summary = ingest.stage_verify()
+    cache(records[::-1])
+
+    assert ingest.stage_verify() == summary
+    assert summary["passed"]
+    for language in ("python", "rust"):
+        assert summary[f"{language}_sample_size"] == 20
+        assert [check["id"] for check in summary[f"{language}_sample"]] == [
+            f"{language}-{i:02}" for i in range(0, 40, 2)
+        ]
+    assert ingest.main(["--stage", "verify"]) == 0
+
+
+def test_verify_reports_all_failed_checks(cache):
+    python = record("Python", 0)
+    del python["patch"]
+    del python["validation"]
+    rust = record("Rust", 0)
+    rust["patch"] = "--- incomplete header"
+    rust["validation"] = [{"detail": "reference_patch present but unverified"}]
+    rust["license"] = "  "
+    cache([rust, python])
+
+    summary = ingest.stage_verify()
+    assert not summary["passed"]
+    assert summary["failed_ids"] == ["python-00", "rust-00"]
+    assert summary["reason_totals"] == {
+        "patch_is_unified_diff": 2,
+        "reference_patch_present": 2,
+        "license_nonempty": 1,
+    }
+    assert summary["missing_languages"] == []
+    assert ingest.main(["--stage", "verify"]) == 1
+
+
+@pytest.mark.parametrize("language, missing", [("Rust", "Python"), ("Python", "Rust")])
+def test_verify_reports_missing_language(cache, language, missing):
+    cache([record(language, 0)])
+
+    summary = ingest.stage_verify()
+    assert not summary["passed"]
+    assert summary["failed_ids"] == []
+    assert summary["missing_languages"] == [missing]
+    assert summary[f"{missing.lower()}_sample_size"] == 0
+    assert ingest.main(["--stage", "verify"]) == 1
+
+
+def test_verify_without_cache_fails_offline(cache):
+    assert ingest.main(["--stage", "verify"]) == 1
+    assert ingest.stage_verify()["missing_languages"] == ["Python", "Rust"]
+
+
+def test_all_reports_verification_failure_and_skips_split(cache, tmp_path, monkeypatch):
+    cache([record("Rust", 0)])
+    report_path = tmp_path / "report.json"
+    monkeypatch.setattr(ingest, "REPORT_PATH", report_path)
+
+    def unexpected_split():
+        pytest.fail("split ran after failed verification")
+
+    monkeypatch.setattr(
+        ingest, "STAGE_FUNCS", {"verify": ingest.stage_verify, "split": unexpected_split}
+    )
+
+    assert ingest.main(["--stage", "all"]) == 1
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["verify"]["missing_languages"] == ["Python"]
+    assert report["split"] is None

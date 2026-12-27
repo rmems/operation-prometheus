@@ -10,7 +10,7 @@ Stages (each caches its output so re-runs resume):
     filter    — resolved+language+license+join+cap-3 candidate selection
     records   — fetch metadata for candidates; build strict-v0 + sidecar records
     curate    — deterministic repo-stratified subsample; write committed JSONL
-    verify    — sample checks (patch shape, reference patch, license)
+    verify    — offline Python and Rust sample checks against cached records
     split     — SWE-bench overlap check + deterministic train/eval repo split
 
 Usage:
@@ -29,10 +29,6 @@ import re
 import sys
 from itertools import islice, zip_longest
 from pathlib import Path
-
-import fsspec
-import pyarrow.parquet as pq
-from huggingface_hub import HfApi, hf_hub_download
 
 _SCRIPTS = Path(__file__).resolve().parent
 if str(_SCRIPTS) not in sys.path:
@@ -140,6 +136,8 @@ def _resolve_url(rfilename: str) -> str:
 
 def _v1_files() -> list[str]:
     """Parquet files in the card's v1.0 config, sorted for determinism."""
+    from huggingface_hub import HfApi
+
     api = HfApi()
     info = api.dataset_info(HF_DATASET, revision=HF_REVISION)
     if info.sha != HF_REVISION:
@@ -153,6 +151,9 @@ def _v1_files() -> list[str]:
 def _iter_light_rows():
     """Yield (file, light-column row) for every v1.0 parquet file, cached."""
     if not LIGHT_ROWS_JSONL.exists():
+        import fsspec
+        import pyarrow.parquet as pq
+
         tmp = LIGHT_ROWS_JSONL.with_suffix(".tmp")
         fs = fsspec.filesystem("https")
         files = _v1_files()
@@ -218,6 +219,9 @@ def stage_upstream() -> dict:
     """Join index: instance_id -> SWE-rebench-V2 provenance fields."""
     if UPSTREAM_PATH.exists():
         return _load_json(UPSTREAM_PATH, {})
+    import pyarrow.parquet as pq
+    from huggingface_hub import hf_hub_download
+
     parquet = hf_hub_download(
         UPSTREAM_DATASET,
         "data/train-00000-of-00001.parquet",
@@ -342,6 +346,8 @@ def stage_records() -> dict:
     """Fetch metadata for candidates; emit strict-v0 + sidecar records."""
     if RECORDS_PATH.exists():
         return _load_json(RECORDS_PATH, {})
+    import fsspec
+
     candidates = stage_filter()["candidates"]
     upstream = stage_upstream()
     fs = fsspec.filesystem("https")
@@ -372,6 +378,8 @@ def stage_records() -> dict:
 
 def _fetch_metadata_by_id(fs, name: str) -> dict[str, dict]:
     """trajectory_id -> metadata struct for one parquet file, projected narrow."""
+    import pyarrow.parquet as pq
+
     with fs.open(_resolve_url(name)) as handle:
         table = pq.ParquetFile(handle).read(
             columns=[
@@ -626,29 +634,65 @@ def stage_curate() -> dict:
     }
 
 
+def _has_reference_evidence(validation: object) -> bool:
+    if not isinstance(validation, list):
+        return False
+    return any(
+        isinstance(entry, dict)
+        and isinstance(detail := entry.get("detail"), str)
+        and "reference_patch present" in (part.strip() for part in detail.split(";"))
+        for entry in validation
+    )
+
+
 def stage_verify() -> dict:
-    """Hand-check invariants on 20 resolved Rust trajectories."""
-    records = stage_records()["records"]
-    rust = sorted((r for r in records if r["language"] == "Rust"), key=lambda r: r["id"])
-    step = max(1, len(rust) // 20)
-    sample = rust[::step][:20]
-    checks = []
-    for rec in sample:
-        checks.append(
-            {
-                "id": rec["id"],
-                "patch_is_unified_diff": _parse_diff_files(rec["patch"]) > 0
-                or "--- " in rec["patch"],
-                "reference_patch_present": "reference_patch present"
-                in rec["validation"][0]["detail"],
-                "license_nonempty": bool(rec["license"]),
-            }
+    """Check up to 20 cached records per language without executing patches."""
+    records = _load_json(RECORDS_PATH, {"records": []})["records"]
+    summary = {}
+    failed_ids = []
+    reason_totals = collections.Counter()
+    missing_languages = []
+    for language in TARGET_LANGUAGES.values():
+        records_by_id = sorted(
+            (r for r in records if r.get("language") == language), key=lambda r: r["id"]
         )
-    return {"rust_sample_size": len(sample), "rust_sample": checks}
+        step = max(1, len(records_by_id) // 20)
+        checks = []
+        for rec in records_by_id[::step][:20]:
+            patch = rec.get("patch")
+            license_name = rec.get("license")
+            evidence = {
+                "patch_is_unified_diff": isinstance(patch, str)
+                and bool(_parse_diff_files(patch) or re.search(
+                    r"^--- [^\r\n]+\r?\n\+\+\+ [^\r\n]+", patch, flags=re.M
+                )),
+                "reference_patch_present": _has_reference_evidence(rec.get("validation")),
+                "license_nonempty": isinstance(license_name, str) and bool(license_name.strip()),
+            }
+            failures = [name for name, passed in evidence.items() if not passed]
+            if failures:
+                failed_ids.append(rec["id"])
+                reason_totals.update(failures)
+            checks.append({"id": rec["id"], **evidence})
+        if not checks:
+            missing_languages.append(language)
+        summary[f"{language.lower()}_sample_size"] = len(checks)
+        summary[f"{language.lower()}_sample"] = checks
+
+    return {
+        **summary,
+        "passed": not (failed_ids or missing_languages),
+        "failed_ids": failed_ids,
+        "reason_totals": dict(reason_totals),
+        "missing_languages": missing_languages,
+    }
 
 
 def _swebench_rows(name: str, revision: str):
     """Yield SWE-bench rows for every parquet file at the pinned revision."""
+    import pyarrow.parquet as pq
+    from huggingface_hub import HfApi, hf_hub_download
+
     info = HfApi().dataset_info(name, revision=revision)
     parquet = [s.rfilename for s in info.siblings if s.rfilename.endswith(".parquet")]
     for rfilename in parquet:
@@ -742,6 +786,8 @@ def _run_stages(stage: str) -> dict[str, dict]:
             # that _write_report reloads from disk anyway.
             summaries[name] = func()
             logger.info("%s: %s", name, summaries[name])
+            if name == "verify" and not summaries[name]["passed"]:
+                break
         else:
             func()
     return summaries
@@ -775,7 +821,7 @@ def main(argv: list[str] | None = None) -> int:
     summaries = _run_stages(args.stage)
     if args.stage == "all":
         _write_report(summaries)
-    return 0
+    return int(not summaries.get("verify", {"passed": True})["passed"])
 
 
 if __name__ == "__main__":
