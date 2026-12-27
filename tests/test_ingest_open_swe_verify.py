@@ -260,7 +260,7 @@ def test_verify_checks_file_ranges_and_eof(cache, patch, passed):
 @pytest.mark.parametrize(
     "metadata",
     [
-        "new file mode 100644\nindex 0000000..e69de29\n",
+        "new file mode 100644\nindex 0000..e69d\n",
         "deleted file mode 100644\nindex e69de29..0000000\n",
     ],
 )
@@ -304,6 +304,47 @@ def test_verify_checks_git_headers_and_modes(cache, git_header, metadata, passed
     cache([python, record("Rust", 0)])
 
     assert ingest.stage_verify()["passed"] is passed
+
+
+def test_verify_rejects_invalid_empty_blob_prefix(cache):
+    python = record("Python", 0)
+    python["patch"] += (
+        "diff --git a/empty b/empty\nnew file mode 100644\nindex 00000000..e69de290\n"
+    )
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["failed_ids"] == ["python-00"]
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        "--- /dev/null\n+++ b/a\n@@ -7,0 +1 @@\n+new\n",
+        "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n"
+        "@@ -7,0 +2 @@\n+more\n",
+    ],
+)
+def test_verify_rejects_ranges_past_absent_side_or_eof(cache, patch):
+    python = record("Python", 0)
+    python["patch"] = patch
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["failed_ids"] == ["python-00"]
+
+
+def test_verify_requires_git_header_for_ambiguous_plain_hunk_boundary(cache):
+    python = record("Python", 0)
+    python["patch"] = (
+        "--- a/example\n+++ b/example\n@@ -1 +1 @@\n--- before\n+++ after\n"
+        "@@ -3 +3 @@\n-old\n+new\n"
+    )
+    rust = record("Rust", 0)
+    cache([python, rust])
+    assert ingest.stage_verify()["failed_ids"] == ["python-00"]
+
+    python["patch"] = "diff --git a/example b/example\n" + python["patch"]
+    cache([python, rust])
+    assert ingest.main(["--stage", "verify"]) == 0
 
 
 def test_verify_rejects_context_only_hunks(cache):

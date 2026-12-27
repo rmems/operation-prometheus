@@ -1,5 +1,6 @@
 """Check textual unified-diff hunks without applying the patch."""
 
+import hashlib
 import re
 
 _QUOTED_PATH = r'"(?:[^"\\\n]|\\[^\n])+"'
@@ -27,10 +28,16 @@ _METADATA_ONLY = re.compile(
     _GIT_HEADER + rf"(?:{_MODE_PAIR}"
     rf"|(?:{_MODE_PAIR})?similarity index 100%\nrename from [^\n]+\nrename to [^\n]+\n"
     rf"|(?:{_MODE_PAIR})?similarity index 100%\ncopy from [^\n]+\ncopy to [^\n]+\n"
-    r"|new file mode [0-7]{6}\nindex 0+\.\.(?:e69de29[0-9a-f]*|473a0f4[0-9a-f]*)\n"
-    r"|deleted file mode [0-7]{6}\nindex (?:e69de29[0-9a-f]*|473a0f4[0-9a-f]*)\.\.0+\n)"
+    r"|new file mode [0-7]{6}\nindex (?P<new_zero>0{4,64})\.\.(?P<new_empty>[0-9a-f]{4,64})\n"
+    r"|deleted file mode [0-7]{6}\nindex (?P<old_empty>[0-9a-f]{4,64})\.\.(?P<old_zero>0{4,64})\n)"
     r"(?=diff --git |\Z)"
 )
+
+_EMPTY_BLOB_IDS = (
+    hashlib.sha1(b"blob 0\0").hexdigest(),
+    hashlib.sha256(b"blob 0\0").hexdigest(),
+)
+_RangeBoundary = tuple[int, bool]
 
 
 def _consume_hunk(patch: str, offset: int, old: int, new: int) -> int | None:
@@ -67,22 +74,23 @@ def _hunk_ranges(header: re.Match[str]) -> tuple[tuple[int, int], tuple[int, int
     return _hunk_range(old_start, old_count), _hunk_range(new_start, new_count)
 
 
-def _range_follows(start: int, count: int, minimum: int | None) -> bool:
-    return not count if minimum is None else start >= minimum
+def _range_follows(start: int, count: int, boundary: _RangeBoundary) -> bool:
+    minimum, closed = boundary
+    return start == minimum and count == 0 if closed else start >= minimum
 
 
 def _next_line(
-    start: int, count: int, minimum: int | None, terminated: bool
-) -> int | None:
-    return None if minimum is None or terminated else start + count
+    start: int, count: int, boundary: _RangeBoundary, terminated: bool
+) -> _RangeBoundary:
+    return start + count, boundary[1] or terminated
 
 
 def _is_absent(path: str) -> bool:
     return path.partition("\t")[0].strip() == "/dev/null"
 
 
-def _initial_line(path: str) -> int | None:
-    return None if _is_absent(path) else 0
+def _initial_line(path: str) -> _RangeBoundary:
+    return 0, _is_absent(path)
 
 
 def _consume_file(patch: str, header: re.Match[str]) -> int | None:
@@ -160,13 +168,28 @@ def _has_consistent_mode(header: re.Match[str]) -> bool:
     )
 
 
+def _metadata_only_end(patch: str, offset: int) -> int | None:
+    section = _METADATA_ONLY.match(patch, offset)
+    if section is None:
+        return None
+    empty_id = section["new_empty"] or section["old_empty"]
+    if empty_id is None:
+        return section.end()
+    zero_id = section["new_zero"] or section["old_zero"]
+    if len(empty_id) != len(zero_id):
+        return None
+    if any(blob_id.startswith(empty_id) for blob_id in _EMPTY_BLOB_IDS):
+        return section.end()
+    return None
+
+
 def _consume_files(patch: str) -> bool:
     offset = 0
     found_text = False
     while offset < len(patch):
-        metadata_only = _METADATA_ONLY.match(patch, offset)
-        if metadata_only is not None:
-            offset = metadata_only.end()
+        metadata_end = _metadata_only_end(patch, offset)
+        if metadata_end is not None:
+            offset = metadata_end
             continue
         header = _FILE_HEADERS.match(patch, offset)
         if header is None or not _has_consistent_mode(header):

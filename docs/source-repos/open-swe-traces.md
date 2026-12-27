@@ -56,7 +56,10 @@ Run `python scripts/ingest_open_swe_traces.py --stage verify` to check the local
 up to 20 records per language in deterministic ID order and checks patch shape,
 reference patch evidence, and nonblank licenses without executing patches.
 The check allows a missing final LF when the hunk counts are complete, as
-Open-SWE can omit that delimiter in its JSON patch strings.
+Open-SWE can omit that delimiter in its JSON patch strings. Use an explicit
+`diff --git` header when consecutive changed lines resemble a new file
+header immediately before another hunk. That boundary is ambiguous in a
+plain unified diff.
 It reports failed record IDs, counts per failed check, and any missing
 languages. A failed check or missing language returns exit status 1. In a
 full pipeline run, the verification summary is saved to the ingest report
