@@ -66,6 +66,19 @@ def test_verify_reports_all_failed_checks(cache):
     assert ingest.main(["--stage", "verify"]) == 1
 
 
+def test_verify_rejects_header_only_patches(cache):
+    python = record("Python", 0)
+    python["patch"] = "diff --git \n"
+    rust = record("Rust", 0)
+    rust["patch"] = "--- a/example\n+++ b/example\n"
+    cache([python, rust])
+
+    summary = ingest.stage_verify()
+    assert summary["failed_ids"] == ["python-00", "rust-00"]
+    assert summary["reason_totals"] == {"patch_is_unified_diff": 2}
+    assert ingest.main(["--stage", "verify"]) == 1
+
+
 @pytest.mark.parametrize("language, missing", [("Rust", "Python"), ("Python", "Rust")])
 def test_verify_reports_missing_language(cache, language, missing):
     cache([record(language, 0)])

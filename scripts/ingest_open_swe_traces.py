@@ -569,10 +569,6 @@ def _write_jsonl(path: Path, records: list[dict]) -> None:
             handle.write("\n")
 
 
-def _parse_diff_files(patch: str) -> int:
-    return len(re.findall(r"^diff --git ", patch, flags=re.M))
-
-
 def _group_casefolded_repo(records) -> dict[str, list[dict]]:
     """Group records by lowercased repo: case variants are one repo."""
     groups: dict[str, list[dict]] = collections.defaultdict(list)
@@ -645,6 +641,25 @@ def _has_reference_evidence(validation: object) -> bool:
     )
 
 
+_UNIFIED_DIFF_HUNK = re.compile(
+    r"^--- [^\S\r\n]*[^\s][^\r\n]*\r?\n"
+    r"\+\+\+ [^\S\r\n]*[^\s][^\r\n]*\r?\n"
+    r"@@ -[0-9]+(?:,[0-9]+)? \+[0-9]+(?:,[0-9]+)? @@[^\r\n]*\r?\n"
+    r"[-+ ][^\r\n]*",
+    re.MULTILINE,
+)
+
+
+def _check_record_evidence(record: dict) -> dict:
+    patch = record.get("patch")
+    license_name = record.get("license")
+    return {
+        "patch_is_unified_diff": isinstance(patch, str) and bool(_UNIFIED_DIFF_HUNK.search(patch)),
+        "reference_patch_present": _has_reference_evidence(record.get("validation")),
+        "license_nonempty": isinstance(license_name, str) and bool(license_name.strip()),
+    }
+
+
 def stage_verify() -> dict:
     """Check up to 20 cached records per language without executing patches."""
     records = _load_json(RECORDS_PATH, {"records": []})["records"]
@@ -659,16 +674,7 @@ def stage_verify() -> dict:
         step = max(1, len(records_by_id) // 20)
         checks = []
         for rec in records_by_id[::step][:20]:
-            patch = rec.get("patch")
-            license_name = rec.get("license")
-            evidence = {
-                "patch_is_unified_diff": isinstance(patch, str)
-                and bool(_parse_diff_files(patch) or re.search(
-                    r"^--- [^\r\n]+\r?\n\+\+\+ [^\r\n]+", patch, flags=re.M
-                )),
-                "reference_patch_present": _has_reference_evidence(rec.get("validation")),
-                "license_nonempty": isinstance(license_name, str) and bool(license_name.strip()),
-            }
+            evidence = _check_record_evidence(rec)
             failures = [name for name, passed in evidence.items() if not passed]
             if failures:
                 failed_ids.append(rec["id"])
@@ -780,16 +786,13 @@ def _run_stages(stage: str) -> dict[str, dict]:
     for name, func in STAGE_FUNCS.items():
         if stage not in ("all", name):
             continue
-        if name in LOGGED_STAGES:
-            # Only the report-consuming summaries are retained; the other
-            # stages' full payloads (thousands of records) would pin memory
-            # that _write_report reloads from disk anyway.
-            summaries[name] = func()
-            logger.info("%s: %s", name, summaries[name])
-            if name == "verify" and not summaries[name]["passed"]:
-                break
-        else:
+        if name not in LOGGED_STAGES:
             func()
+            continue
+        summaries[name] = func()
+        logger.info("%s: %s", name, summaries[name])
+        if name == "verify" and not summaries[name]["passed"]:
+            break
     return summaries
 
 
