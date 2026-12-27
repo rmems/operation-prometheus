@@ -18,6 +18,6 @@
       }
     }
   },
-  "postCreateCommand": "python -m pip install --upgrade pip && pip install -r requirements.txt 'pytest==8.4.1' 'ruff==0.11.12'",
+  "postCreateCommand": "python -m pip install --upgrade pip && pip install -r requirements.txt -r .github/requirements/open-swe-ingest.txt 'pytest==8.4.1' 'ruff==0.11.12'",
   "remoteUser": "prometheus"
 }
