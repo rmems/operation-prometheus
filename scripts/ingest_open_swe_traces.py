@@ -576,10 +576,13 @@ def _group_casefolded_repo(records) -> dict[str, list[dict]]:
 def _round_robin_pick(buckets: dict[str, list[dict]], limit: int) -> list[dict]:
     """One record per repo per pass over sorted repos until limit is hit.
 
-    Pass k takes element k of each non-exhausted repo in sorted order, which
-    is exactly zip_longest over the per-repo lists with padding filtered out.
+    Pass k takes the kth record by ID from each non-exhausted repo in sorted
+    repo order.
     """
-    columns = [buckets[repo] for repo in sorted(buckets)]
+    columns = [
+        sorted(buckets[repo], key=lambda record: record["id"])
+        for repo in sorted(buckets)
+    ]
     interleaved = (
         record
         for round_ in zip_longest(*columns)
