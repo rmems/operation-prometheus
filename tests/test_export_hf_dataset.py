@@ -62,7 +62,7 @@ def test_card_lists_every_repo_and_license():
 
     records = ex.load_records()
     manifest = ex.build_manifest(records, ex.records_jsonl(records))
-    card = ex.build_card(records, manifest)
+    card = ex.build_card(manifest)
     for repo in manifest["repo_counts"]:
         assert repo in card
         assert manifest["repo_licenses"][repo] in card
@@ -78,7 +78,7 @@ def test_committed_outputs_fresh():
     manifest = ex.build_manifest(records, blob)
     out = ex.OUT_DIR
     assert (out / ex.RECORDS_NAME).read_bytes() == blob
-    assert (out / ex.CARD_NAME).read_bytes() == ex.build_card(records, manifest).encode()
+    assert (out / ex.CARD_NAME).read_bytes() == ex.build_card(manifest).encode()
     on_disk = json.loads((out / ex.MANIFEST_NAME).read_text(encoding="utf-8"))
     assert on_disk == manifest
 

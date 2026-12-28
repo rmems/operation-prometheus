@@ -16,8 +16,7 @@ if str(_SCRIPTS) not in sys.path:
 from lib.local_agent_contract import run_contract  # noqa: E402
 
 
-def main(argv: list[str] | None = None) -> int:
-    del argv
+def main() -> int:
     errors = run_contract()
     if errors:
         print("local-agent-contract FAILED:")
