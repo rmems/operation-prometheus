@@ -12,7 +12,7 @@ offline) with the CI pins `ruff==0.11.12`, `pytest==8.4.1`, `jsonschema[format]=
 
 | Command | Status |
 |---|---|
-| `pip install 'ruff==0.11.12' 'pytest==8.4.1' 'jsonschema[format]==4.25.0'` | verified |
+| `pip install -r requirements.txt -r .github/requirements/open-swe-ingest.txt 'ruff==0.11.12' 'pytest==8.4.1'` | verified |
 | `ruff check scripts/` | verified |
 | `pytest -q` | verified (555 passed) |
 | `python scripts/validate_jsonl.py --strict-policy datasets/jsonl/*.jsonl` | verified |

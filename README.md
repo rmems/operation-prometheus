@@ -79,6 +79,15 @@ repository's own license and is not relicensed by this repository — see
 - **Format**: JSONL (one trajectory record per line, conforming to schema v0). See [datasets/README.md](datasets/README.md).
 - **Sprint status**: [STATUS.md](STATUS.md)
 
+## Run the test suite
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt -r .github/requirements/open-swe-ingest.txt 'pytest==8.4.1'
+python -m pytest -q
+```
+
 ## Collect and normalize (read-only)
 
 Requires public GitHub access. A token is optional but strongly recommended for rate limits.
