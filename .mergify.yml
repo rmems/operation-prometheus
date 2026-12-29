@@ -13,6 +13,7 @@ merge_protections:
       - "#changes-requested-reviews-by = 0"
       - "#check-failure = 0"
       - "#check-stale = 0"
+      - "#commits-behind = 0"
       - "check-success = lint"
       - "check-success = test"
       - "check-success = validate"
@@ -20,15 +21,21 @@ merge_protections:
       - "check-success = local-agent-contract"
       - "check-success = consumer-contract"
       - "check-success = status-up-to-date"
+      - or:
+          - label != data
+          - label = pipeline
+          - label = schema
+          - "check-success = shared-files-guard"
       - "check-success = Qodana (python)"
       - "check-success = Codacy Static Code Analysis"
       - "check-success = CodeFactor"
+      - "check-success = CodeRabbit"
       - "check-success = CodeScene Code Health Review (main)"
       - "check-success = Kilo Code Review"
       - "check-success = Blocks PR Review"
       - "check-success = qlty check"
 merge_queue:
-  max_parallel_checks: 1
+  max_parallel_checks: 2
 queue_rules:
   - name: sprint-squash
     merge_method: squash
@@ -42,6 +49,7 @@ queue_rules:
       - "#changes-requested-reviews-by = 0"
       - "#check-failure = 0"
       - "#check-stale = 0"
+      - "#commits-behind = 0"
       - "check-success = lint"
       - "check-success = test"
       - "check-success = validate"
@@ -49,9 +57,15 @@ queue_rules:
       - "check-success = local-agent-contract"
       - "check-success = consumer-contract"
       - "check-success = status-up-to-date"
+      - or:
+          - label != data
+          - label = pipeline
+          - label = schema
+          - "check-success = shared-files-guard"
       - "check-success = Qodana (python)"
       - "check-success = Codacy Static Code Analysis"
       - "check-success = CodeFactor"
+      - "check-success = CodeRabbit"
       - "check-success = CodeScene Code Health Review (main)"
       - "check-success = Kilo Code Review"
       - "check-success = Blocks PR Review"

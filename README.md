@@ -1,5 +1,7 @@
 # Operation Prometheus
 
+[![CodeFactor](https://www.codefactor.io/repository/github/rmems/operation-prometheus/badge)](https://www.codefactor.io/repository/github/rmems/operation-prometheus)
+
 Operation Prometheus is a software-engineering trajectory forge.
 
 The project extracts high-signal engineering artifacts from public repositories and transforms them into structured training datasets for local coding assistants, research agents, and future neuromorphic experiments.
