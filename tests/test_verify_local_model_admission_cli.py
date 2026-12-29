@@ -8,6 +8,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+from hermes_fixtures import hermes_record, write_json, write_scenario
+from hermes_normalize_test_support import _assert_rejected_with_reason
+from lib.model_admission import AdmissionInputs, evaluate_admission
+
 ROOT = Path(__file__).resolve().parent.parent
 CLI = ROOT / "scripts" / "verify_local_model_admission.py"
 FIXTURES = ROOT / "tests" / "fixtures" / "local_model_admission"
@@ -27,11 +33,12 @@ def _args(
     *,
     admissions: str = "admissions.jsonl",
     rights: Path = FIXTURES / "rights.json",
+    probe: Path = FIXTURES / "ollama_probe.json",
 ) -> list[str]:
     return [
         "--admissions", str(FIXTURES / admissions),
         "--rights", str(rights),
-        "--probe", str(FIXTURES / "ollama_probe.json"),
+        "--probe", str(probe),
         "--out", str(out),
     ]
 
@@ -82,6 +89,51 @@ def test_closed_fixture_run(tmp_path):
     assert report["input_digests"]["admissions"]
     assert report["input_digests"]["rights"]
     assert report["input_digests"]["probe"]
+
+
+def _assert_hermes_rejects_quarantine(tmp_path, out, report):
+    paths = write_scenario(tmp_path, [hermes_record(run_id="run-license")], admission=report)
+    # Bind the exact CLI output so only its decision and reasons block promotion.
+    paths["admission"] = out
+    manifest = json.loads(paths["manifest"].read_bytes())
+    manifest["admission_report_sha256"] = hashlib.sha256(out.read_bytes()).hexdigest()
+    manifest["model"] = {k: v for k, v in report["model"].items() if v is not None}
+    manifest["output_license"] = report["rights"]["identifier"]
+    manifest["ollama"]["version"] = report["runtime"]["version"]
+    write_json(paths["manifest"], manifest)
+    result = _assert_rejected_with_reason(paths, "admission_rejected")
+    assert set(result["records"][0]["reason_codes"]) == {
+        "admission_rejected",
+        "admission_reasons",
+    }
+
+
+@pytest.mark.parametrize(
+    "value", [None, [], {}, 42, " \t\n", False],
+    ids=["null", "array", "object", "integer", "blank", "boolean"],
+)
+def test_malformed_probe_license_quarantined(tmp_path, value):
+    probe = json.loads((FIXTURES / "ollama_probe.json").read_bytes())
+    probe["show"]["hermes-3-llama-3.1-8b:q4_k_m"]["license"] = value
+    path = tmp_path / "probe.json"
+    write_json(path, probe)
+    out = tmp_path / "report.json"
+    result = _run(*_args(out, probe=path))
+    assert result.returncode == 1, result.stderr
+    report = json.loads(out.read_bytes())
+    assert report["decision"] == "quarantined"
+    assert report["reasons"] == ["probe_license_invalid"]
+
+    candidate = json.loads((FIXTURES / "admissions.jsonl").read_bytes())
+    inputs = AdmissionInputs(
+        rights=json.loads((FIXTURES / "rights.json").read_bytes()),
+        probe=probe,
+        input_digests=report["input_digests"],
+    )
+    row = evaluate_admission(candidate, inputs=inputs)
+    assert row["disposition"] == "quarantined"
+    assert row["report"] == report
+    _assert_hermes_rejects_quarantine(tmp_path, out, report)
 
 
 def test_quarantined_candidate_exits_1(tmp_path):

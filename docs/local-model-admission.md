@@ -78,12 +78,20 @@ python scripts/verify_local_model_admission.py \
 disabled and all redirects refused. It performs no model pulls, no GPU work,
 and no network access beyond the loopback daemon. Live responses are parsed
 with the same strict parser as frozen inputs (duplicate keys, non-finite
-numbers such as `1e999`, and non-finite constants rejected). When `/api/show`
-returns full license text, probe binding compares the SHA-256 of that exact
-string to the frozen `terms_sha256` from rights evidence; a probe that still
-returns a bare SPDX or `LicenseRef-*` identifier continues to match directly.
-Long or multi-line license text without a valid frozen `terms_sha256` to verify
-against is rejected (`probe_license_conflict`), not deferred.
+numbers such as `1e999`, and non-finite constants rejected).
+
+## Probe license evidence
+
+For recorded and live probes, `show[model].license` is optional. Omitting it
+skips only the probe license comparison. Frozen rights checks still apply.
+A present null, array, object, number, boolean, or blank string quarantines
+the candidate with `probe_license_invalid`.
+
+A nonblank string must match the frozen SPDX or `LicenseRef-*` identifier
+or have a SHA-256 digest matching the frozen `terms_sha256`. The digest
+covers the exact UTF-8 bytes, including whitespace and line endings.
+If neither matches, the verifier rejects the candidate with
+`probe_license_conflict`.
 
 ## Reason codes
 
@@ -100,7 +108,7 @@ Quarantine (incomplete evidence): `rights_evidence_missing`,
 `terms_source_missing`, `probe_evidence_missing`, `probe_schema_missing`,
 `probe_schema_invalid`, `probe_runtime_missing`, `probe_duplicate`,
 `probe_endpoint_missing`, `probe_endpoint_mismatch`,
-`probe_quantization_missing`, `digest_missing`, `digest_invalid`,
+`probe_quantization_missing`, `probe_license_invalid`, `digest_missing`, `digest_invalid`,
 `runtime_missing`, `endpoint_missing`, `endpoint_invalid`,
 `provider_config_missing`, `no_cloud_evidence_missing`,
 `probe_timestamp_missing`, `probe_timestamp_invalid`,
