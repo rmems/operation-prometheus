@@ -25,39 +25,7 @@ def exchange(tmp_path):
             return sha256_bytes(data)
 
         identity = {"channel": "hyperagent", "model": model}
-        record = {"id": "offline-task-1", "draft": "synthetic fixture payload"}
-        content_hash = sha256_bytes(json.dumps(record).encode())
-        pin_entry = "offline fixture pin"
-        pin_hash = sha256_bytes(pin_entry.encode())
-        pack_hash = save(
-            "task-pack.json",
-            {
-                **identity,
-                "version": 1,
-                "pin_entry_sha256": pin_hash,
-                "tasks": [{"id": record["id"], "format": "mcq"}],
-            },
-        )
-        artifact_hash = save(
-            "returned.jsonl",
-            {
-                **identity,
-                "model": row_model or model,
-                "record": record,
-            },
-        )
-        exchange_hashes = {
-            "task_pack_sha256": pack_hash,
-            "artifact_sha256": artifact_hash,
-        }
-        manifest_hash = save(
-            "returned-manifest.json",
-            {
-                **identity,
-                **exchange_hashes,
-                "count": 1,
-            },
-        )
+        exchange_hashes, manifest_hash = save_returned(save, identity, row_model)
         run = {"captured_at": "2026-12-28T01:02:03Z", "run_id": run_id}
         receipt_hash = save(
             "operator-receipt.json",
@@ -68,45 +36,81 @@ def exchange(tmp_path):
                 "manifest_sha256": manifest_hash,
             },
         )
-        save(
-            "manifest.json",
-            {
-                **identity,
-                **exchange_hashes,
-                **run,
-                "manifest_version": 1,
-                "batch_id": "hyperagent-" + artifact_hash[:20],
-                "returned_manifest_sha256": manifest_hash,
-                "operator_receipt_sha256": receipt_hash,
-                "records": [
-                    {
-                        **identity,
-                        "id": record["id"],
-                        "lane": "teacher",
-                        "sha256": content_hash,
-                        "format": "mcq",
-                    }
-                ],
-                "rights_envelopes": [
-                    {
-                        "record_id": record["id"],
-                        "channel": "hyperagent",
-                        "route": "hyperagent",
-                        "model_id": model,
-                        "teacher_variant": model,
-                        "pin_id": "offline-pin",
-                        "pin_entry": pin_entry,
-                        "pin_entry_sha256": pin_hash,
-                        "content_sha256": content_hash,
-                    }
-                ]
-                if rights
-                else [],
-            },
-        )
+        batch = {
+            **identity,
+            **exchange_hashes,
+            **run,
+            "manifest_version": 1,
+            "batch_id": "hyperagent-" + exchange_hashes["artifact_sha256"][:20],
+            "returned_manifest_sha256": manifest_hash,
+            "operator_receipt_sha256": receipt_hash,
+            **batch_records(identity, rights),
+        }
+        save("manifest.json", batch)
         return tmp_path, tmp_path / "manifest.json"
 
     return write
+
+
+RECORD = {"id": "offline-task-1", "draft": "synthetic fixture payload"}
+PIN_ENTRY = "offline fixture pin"
+PIN_HASH = sha256_bytes(PIN_ENTRY.encode())
+
+
+def save_returned(save, identity, row_model):
+    pack_hash = save(
+        "task-pack.json",
+        {
+            **identity,
+            "version": 1,
+            "pin_entry_sha256": PIN_HASH,
+            "tasks": [{"id": RECORD["id"], "format": "mcq"}],
+        },
+    )
+    artifact_hash = save(
+        "returned.jsonl",
+        {
+            **identity,
+            "model": row_model or identity["model"],
+            "record": RECORD,
+        },
+    )
+    exchange_hashes = {
+        "task_pack_sha256": pack_hash,
+        "artifact_sha256": artifact_hash,
+    }
+    manifest_hash = save(
+        "returned-manifest.json",
+        {
+            **identity,
+            **exchange_hashes,
+            "count": 1,
+        },
+    )
+    return exchange_hashes, manifest_hash
+
+
+def batch_records(identity, rights):
+    content_hash = sha256_bytes(json.dumps(RECORD).encode())
+    record = {
+        **identity,
+        "id": RECORD["id"],
+        "lane": "teacher",
+        "sha256": content_hash,
+        "format": "mcq",
+    }
+    envelope = {
+        "record_id": RECORD["id"],
+        "channel": "hyperagent",
+        "route": "hyperagent",
+        "model_id": identity["model"],
+        "teacher_variant": identity["model"],
+        "pin_id": "offline-pin",
+        "pin_entry": PIN_ENTRY,
+        "pin_entry_sha256": PIN_HASH,
+        "content_sha256": content_hash,
+    }
+    return {"records": [record], "rights_envelopes": [envelope] if rights else []}
 
 
 @pytest.mark.parametrize("run_id", ["offline-run-1", None])
