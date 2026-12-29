@@ -357,7 +357,10 @@ def test_verify_requires_git_header_for_ambiguous_plain_hunk_boundary(cache):
 )
 def test_verify_checks_extended_text_headers(cache, header, passed):
     python = record("Python", 0)
-    python["patch"] = header + python["patch"]
+    patch = python["patch"]
+    if header == "diff --git example example\n":
+        patch = patch.replace("a/example", "example").replace("b/example", "example")
+    python["patch"] = header + patch
     cache([python, record("Rust", 0)])
 
     assert ingest.stage_verify()["passed"] is passed
@@ -533,3 +536,73 @@ def test_all_reports_verification_failure_and_skips_split(cache, tmp_path, monke
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["verify"]["missing_languages"] == ["Python"]
     assert report["split"] is None
+
+
+_GIT_BINARY_ADDITION = (
+    "diff --git a/p.bin b/p.bin\nnew file mode 100644\n"
+    "index 0000000..494b141\nGIT binary patch\n"
+    "literal 3\nKcmZQz{0{&D1OWj6\n\nliteral 0\nHcmV?d00001\n\n"
+)
+_BINARY_MOVE = (
+    "diff --git a/old.bin b/new.bin\nsimilarity index 99%\n"
+    "rename from old.bin\nrename to new.bin\nindex aaaa..bbbb 100644\n"
+)
+
+
+@pytest.mark.parametrize(
+    "section, passed",
+    [
+        (_GIT_BINARY_ADDITION[:-1], True),
+        (_GIT_BINARY_ADDITION.replace("literal 3", "literal 300"), False),
+        (_GIT_BINARY_ADDITION.replace("literal 3", "literal 999999999999"), False),
+        (_GIT_BINARY_ADDITION.split("literal 3")[0] + "literal 1\nA00000\n\n", False),
+        (_GIT_BINARY_ADDITION.replace("a/p.bin", "a/other.bin"), False),
+        (_BINARY_MOVE + "Binary files a/old.bin and b/new.bin differ\n", True),
+        (
+            _BINARY_MOVE
+            + "GIT binary patch"
+            + _GIT_BINARY_ADDITION.partition("GIT binary patch")[2],
+            True,
+        ),
+        (
+            _BINARY_MOVE.replace("rename from old.bin", "rename from unrelated.bin")
+            + "Binary files a/old.bin and b/new.bin differ\n",
+            False,
+        ),
+        ("diff --git a/old/tool b/new/tool\nold mode 100644\nnew mode 100755\n", False),
+        (
+            "diff --git a/foo b/foo\n--- a/bar\n+++ b/bar\n@@ -1 +1 @@\n-old\n+new\n",
+            False,
+        ),
+        ("--- a/example\n+++ b/example\n@@ -1,2 +1,2 @@\n\n-old\n+new\n", True),
+    ],
+)
+def test_verify_checks_binary_streams_and_section_consistency(cache, section, passed):
+    python = record("Python", 0)
+    python["patch"] += section
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["passed"] is passed
+
+
+@pytest.mark.parametrize(
+    "patch, passed",
+    [
+        ("diff --git a/file b/file\nold mode 100644\nnew mode 100755\n", True),
+        ("diff --git a/file b/file\nnew file mode 100644\nindex 0000..e69d\n", True),
+        (
+            "diff --git a/old b/new\nsimilarity index 100%\nrename from old\nrename to new\n",
+            True,
+        ),
+        (
+            "diff --git a/old b/new\nsimilarity index 100%\nrename from unrelated\nrename to new\n",
+            False,
+        ),
+    ],
+)
+def test_verify_checks_standalone_metadata_sections(cache, patch, passed):
+    python = record("Python", 0)
+    python["patch"] = patch
+    cache([python, record("Rust", 0)])
+
+    assert ingest.stage_verify()["passed"] is passed

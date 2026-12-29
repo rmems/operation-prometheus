@@ -1,7 +1,9 @@
 """Check textual unified-diff hunks without applying the patch."""
 
+import base64
 import hashlib
 import re
+import zlib
 
 _QUOTED_PATH = r'"(?:[^"\\\n]|\\[^\n])+"'
 _UNQUOTED_PATH = r'[^"\s][^\n]*'
@@ -22,24 +24,32 @@ _FILE_HEADERS = re.compile(
 _HUNK_HEADER = re.compile(
     r"@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@[^\n]*\n"
 )
-_BODY_LINE = re.compile(r"([ +\-])[^\n]*\n(\\ No newline at end of file\n)?")
+_BODY_LINE = re.compile(
+    r"(?:(?P<prefix>[ +\-])[^\n]*)?\n(\\ No newline at end of file\n)?"
+)
 _LINE_COUNTS = {" ": (1, 1), "-": (1, 0), "+": (0, 1)}
 _AMBIGUOUS_PLAIN_BOUNDARY = re.compile(
     r"^--- [^\n]+\n\+\+\+ [^\n]+\n(?=@@ )", re.MULTILINE
 )
 _BASE85 = r"[0-9A-Za-z!#$%&()*+;<=>?@^_`{|}~\-]"
 _BINARY_ROW = re.compile(rf"([A-Za-z])({_BASE85}+)\n")
-_BINARY_BLOCK = rf"(?:literal|delta) [0-9]+\n(?:[A-Za-z]{_BASE85}+\n)+\n"
+_BINARY_BLOCK = rf"(?:literal|delta) ([0-9]+)\n((?:[A-Za-z]{_BASE85}+\n)+)(?:\n|(?=\Z))"
+_BINARY_BLOCK_RE = re.compile(_BINARY_BLOCK)
+_MAX_BINARY_BLOCK_BYTES = 16 * 1024 * 1024
+_MOVE = (
+    r"similarity index [0-9]{1,3}%\n(?P<move_kind>rename|copy) from (?P<move_old>[^\n]+)\n"
+    r"(?P=move_kind) to (?P<move_new>[^\n]+)\n"
+)
 _METADATA_ONLY = re.compile(
-    _GIT_HEADER + rf"(?:{_MODE_PAIR}"
-    rf"|(?:{_MODE_PAIR})?similarity index 100%\nrename from [^\n]+\nrename to [^\n]+\n"
-    rf"|(?:{_MODE_PAIR})?similarity index 100%\ncopy from [^\n]+\ncopy to [^\n]+\n"
+    _GIT_HEADER
+    + r"(?:new file mode [0-7]{6}\nindex 0{4,64}\.\.(?P<new_empty>[0-9a-f]{4,64})\n"
+    r"|deleted file mode [0-7]{6}\nindex (?P<old_empty>[0-9a-f]{4,64})\.\.0{4,64}\n"
     rf"|(?:(?P<binary_mode>new file mode|deleted file mode) [0-7]{{6}}\n|{_MODE_PAIR})?"
-    rf"(?:{_INDEX})?Binary files (?P<binary_paths>[^\n]+) differ\n"
-    rf"|(?:(?:new file mode|deleted file mode) [0-7]{{6}}\n|{_MODE_PAIR})?"
-    rf"{_INDEX}GIT binary patch\n(?P<binary_payload>(?:{_BINARY_BLOCK}){{1,2}})"
-    r"|new file mode [0-7]{6}\nindex 0{4,64}\.\.(?P<new_empty>[0-9a-f]{4,64})\n"
-    r"|deleted file mode [0-7]{6}\nindex (?P<old_empty>[0-9a-f]{4,64})\.\.0{4,64}\n)"
+    rf"(?:{_MOVE})?"
+    rf"(?P<binary_index>{_INDEX})?"
+    rf"(?:Binary files (?P<binary_paths>[^\n]+) differ\n"
+    rf"|GIT binary patch\n(?P<binary_payload>(?:{_BINARY_BLOCK}){{1,2}})"
+    r"|(?=diff --git |\Z)))"
     r"(?=diff --git |\Z)"
 )
 
@@ -56,7 +66,7 @@ def _consume_hunk(patch: str, offset: int, old: int, new: int) -> int | None:
         match = _BODY_LINE.match(patch, offset)
         if match is None:
             return None
-        old_lines, new_lines = _LINE_COUNTS[match[1]]
+        old_lines, new_lines = _LINE_COUNTS[match[1] or " "]
         changed |= old_lines != new_lines
         old -= old_lines
         new -= new_lines
@@ -141,7 +151,7 @@ def _consume_file(patch: str, header: re.Match[str]) -> int | None:
 
 
 def _marked_sides(patch: str, start: int, end: int) -> tuple[bool, bool]:
-    prefixes = {line[1] for line in _BODY_LINE.finditer(patch, start, end) if line[2]}
+    prefixes = {line[1] or " " for line in _BODY_LINE.finditer(patch, start, end) if line[2]}
     return bool(prefixes & {" ", "-"}), bool(prefixes & {" ", "+"})
 
 
@@ -206,7 +216,32 @@ def _has_consistent_move(header: re.Match[str]) -> bool:
 
 
 def _valid_file_header(header: re.Match[str]) -> bool:
-    return _has_consistent_mode(header) and _has_consistent_move(header)
+    return all(
+        (
+            _has_consistent_mode(header),
+            _has_consistent_move(header),
+            _matches_text_paths(header),
+        )
+    )
+
+
+def _matches_text_paths(header: re.Match[str]) -> bool:
+    paths = header["git_paths"]
+    if paths is None:
+        return True
+    notice = tuple(
+        header[side].partition("\t")[0].strip('"') for side in ("old", "new")
+    )
+    return any(
+        _matches_binary_pair(notice, git, _absent_mode(notice))
+        for git in _path_pairs(paths)
+    )
+
+
+def _absent_mode(paths: tuple[str, ...]) -> str | None:
+    if paths[0] == "/dev/null":
+        return "new file mode"
+    return "deleted file mode" if paths[1] == "/dev/null" else None
 
 
 def _path_pairs(paths: str, delimiter: str = " "):
@@ -217,6 +252,8 @@ def _path_pairs(paths: str, delimiter: str = " "):
 
 
 def _same_file_paths(old: str, new: str) -> bool:
+    if old.startswith("a/") and new.startswith("b/"):
+        return old[2:] == new[2:]
     # Custom Git prefixes can be empty or contain multiple components.
     return (
         old == new
@@ -253,23 +290,72 @@ def _binary_row_size(prefix: str) -> int:
     )
 
 
+def _decode_binary_row(prefix: str, data: str) -> bytes:
+    size = _binary_row_size(prefix)
+    if len(data) != 5 * ((size + 3) // 4):
+        raise ValueError("invalid Git binary row width")
+    return base64.b85decode(data)[:size]
+
+
+def _valid_binary_block(declaration: str, rows: str) -> bool:
+    size = int(declaration)
+    if size > _MAX_BINARY_BLOCK_BYTES:
+        return False
+    encoded = b"".join(_decode_binary_row(*row) for row in _BINARY_ROW.findall(rows))
+    stream = zlib.decompressobj()
+    try:
+        decoded = stream.decompress(encoded, size + 1)
+    except zlib.error:
+        return False
+    return len(decoded) == size and stream.eof and not stream.unused_data
+
+
 def _valid_binary_payload(payload: str) -> bool:
-    # Each encoded row uses five characters per four bytes, with padding.
     return all(
-        len(data) == 5 * ((_binary_row_size(prefix) + 3) // 4)
-        for prefix, data in _BINARY_ROW.findall(payload)
+        _valid_binary_block(*block.groups())
+        for block in _BINARY_BLOCK_RE.finditer(payload)
     )
 
 
+def _matches_move_paths(section: re.Match[str]) -> bool:
+    if section["move_kind"] is None:
+        return True
+    return any(
+        _matches_metadata_path(old, section["move_old"])
+        and _matches_metadata_path(new, section["move_new"])
+        for old, new in _path_pairs(section["git_paths"])
+    )
+
+
+def _has_same_file_paths(section: re.Match[str]) -> bool:
+    return any(_same_file_paths(*pair) for pair in _path_pairs(section["git_paths"]))
+
+
 def _has_valid_nonempty_metadata(section: re.Match[str]) -> bool:
+    if not _matches_move_paths(section):
+        return False
     if section["binary_paths"] is not None:
         return _valid_binary_notice(section)
     if section["binary_payload"] is not None:
-        return _valid_binary_payload(section["binary_payload"])
-    if "\nsimilarity index " in section[0]:
-        return True
-    return any(
-        _same_file_paths(old, new) for old, new in _path_pairs(section["git_paths"])
+        return _valid_payload_section(section)
+    return _valid_metadata_only_section(section)
+
+
+def _valid_payload_section(section: re.Match[str]) -> bool:
+    if section["binary_index"] is None:
+        return False
+    if section["binary_mode"] and not _has_same_file_paths(section):
+        return False
+    return _valid_binary_payload(section["binary_payload"])
+
+
+def _valid_metadata_only_section(section: re.Match[str]) -> bool:
+    if section["binary_index"] or section["binary_mode"]:
+        return False
+    if section["move_kind"] is not None:
+        return section[0].splitlines()[1:].count("similarity index 100%") == 1
+    return re.search(_MODE_PAIR, section[0]) is not None and _has_same_file_paths(
+        section
     )
 
 
@@ -281,16 +367,17 @@ def _metadata_only_end(patch: str, offset: int) -> int | None:
     if empty_id is None:
         return section.end() if _has_valid_nonempty_metadata(section) else None
     if any(blob_id.startswith(empty_id) for blob_id in _EMPTY_BLOB_IDS):
-        return section.end()
+        return section.end() if _has_same_file_paths(section) else None
     return None
 
 
 def _consume_files(patch: str) -> bool:
     offset = 0
-    found_text = False
+    found_section = False
     while offset < len(patch):
         metadata_end = _metadata_only_end(patch, offset)
         if metadata_end is not None:
+            found_section = True
             offset = metadata_end
             continue
         header = _FILE_HEADERS.match(patch, offset)
@@ -299,6 +386,6 @@ def _consume_files(patch: str) -> bool:
         end = _consume_file(patch, header)
         if end is None:
             return False
-        found_text = True
+        found_section = True
         offset = end
-    return found_text
+    return found_section
