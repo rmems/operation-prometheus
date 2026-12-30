@@ -50,3 +50,19 @@ and in `datasets/manifests/open-swe-traces-v0.manifest.json`.
 pinned revisions (intermediate caches land in `datasets/raw/open-swe-traces/`,
 gitignored). The full filtered universe stays outside git by design; only the
 curated v0 JSONL, card, and manifest are committed.
+
+Run `python scripts/ingest_open_swe_traces.py --stage verify` to check the local
+`datasets/raw/open-swe-traces/records.json` cache offline. The verifier samples
+up to 20 records per language in deterministic ID order and checks patch shape,
+reference patch evidence, and nonblank licenses without executing patches.
+The check allows a missing final LF when the hunk counts are complete, as
+Open-SWE can omit that delimiter in its JSON patch strings. Use an explicit
+`diff --git` header when consecutive changed lines resemble a new file
+header immediately before another hunk. That boundary is ambiguous in a
+plain unified diff. The check also accepts consistent Git metadata-only
+changes and validates binary block encoding and declared lengths offline,
+with a 16 MiB decompression limit per block.
+It reports failed record IDs, counts per failed check, and any missing
+languages. A failed check or missing language returns exit status 1. In a
+full pipeline run, the verification summary is saved to the ingest report
+and the run stops before the split stage if verification fails.
