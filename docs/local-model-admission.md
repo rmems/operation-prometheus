@@ -84,8 +84,12 @@ numbers such as `1e999`, and non-finite constants rejected).
 
 For recorded and live probes, `show[model].license` is optional. Omitting it
 skips only the probe license comparison. Frozen rights checks still apply.
-A present null, array, object, number, boolean, or blank string quarantines
-the candidate with `probe_license_invalid`.
+A malformed recorded probe license (a present null, array, object, number,
+boolean, or blank string) adds the `probe_license_invalid` reason. The final
+decision is `quarantined` unless a rejection reason also applies. When a
+malformed license and a wrong quantization occur together, the decision is
+`rejected` with both reasons: `probe_license_invalid` and
+`probe_quantization_mismatch`. Live probes are checked the same way.
 
 A nonblank string must match the frozen SPDX or `LicenseRef-*` identifier
 or have a SHA-256 digest matching the frozen `terms_sha256`. The digest

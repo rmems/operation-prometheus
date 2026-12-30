@@ -137,7 +137,9 @@ def test_malformed_probe_license_quarantined(tmp_path, value):
     assert bundle["closed"] is False
     assert bundle["counts"]["accepted"] == 0
     assert bundle["decisions"] == [report]
-    assert _run(*args, "--check").returncode == 1
+    check = _run(*args, "--check")
+    assert check.returncode == 1
+    assert check.stderr == ""
 
     candidate = json.loads((FIXTURES / "admissions.jsonl").read_bytes())
     inputs = AdmissionInputs(
@@ -147,6 +149,44 @@ def test_malformed_probe_license_quarantined(tmp_path, value):
     )
     row = evaluate_admission(candidate, inputs=inputs)
     assert row["disposition"] == "quarantined"
+    assert row["report"] == report
+    _assert_hermes_rejects_quarantine(tmp_path, out, report)
+
+
+def test_malformed_probe_license_with_wrong_quantization_rejected(tmp_path):
+    probe = json.loads((FIXTURES / "ollama_probe.json").read_bytes())
+    show = probe["show"]["hermes-3-llama-3.1-8b:q4_k_m"]
+    show["license"] = None
+    show["details"]["quantization_level"] = "Q8_0"
+    path = tmp_path / "probe.json"
+    write_json(path, probe)
+    out = tmp_path / "report.json"
+    diagnostics = tmp_path / "diagnostics.json"
+    args = _args(out, probe=path)
+    result = _run(*args, "--diagnostics", str(diagnostics))
+    assert result.returncode == 1, result.stderr
+    report = json.loads(out.read_bytes())
+    expected = ["probe_license_invalid", "probe_quantization_mismatch"]
+    assert report["decision"] == "rejected"
+    assert report["reasons"] == expected
+    bundle = json.loads(diagnostics.read_bytes())
+    assert bundle["closed"] is False
+    assert bundle["counts"]["accepted"] == 0
+    assert bundle["decisions"] == [report]
+
+    check = _run(*args, "--check")
+    assert check.returncode == 1
+    assert check.stderr == ""
+
+    candidate = json.loads((FIXTURES / "admissions.jsonl").read_bytes())
+    inputs = AdmissionInputs(
+        rights=json.loads((FIXTURES / "rights.json").read_bytes()),
+        probe=probe,
+        input_digests=report["input_digests"],
+    )
+    row = evaluate_admission(candidate, inputs=inputs)
+    assert row["disposition"] == "rejected"
+    assert row["reason_codes"] == expected
     assert row["report"] == report
     _assert_hermes_rejects_quarantine(tmp_path, out, report)
 
