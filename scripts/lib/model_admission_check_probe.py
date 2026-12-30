@@ -173,13 +173,6 @@ def _quantization_reasons(
     return [], []
 
 
-def _probe_license_text(show: dict[str, Any]) -> str | None:
-    probe_license = show.get("license")
-    if not isinstance(probe_license, str) or not probe_license.strip():
-        return None
-    return probe_license
-
-
 def _probe_license_matches_identifier(
     probe_license: str, rights_license: str
 ) -> bool:
@@ -201,11 +194,8 @@ def _license_reasons_with_terms(probe_license: str, terms: str) -> list[str]:
 
 
 def _license_reasons(
-    binding: RightsProbeBinding, show: dict[str, Any]
+    binding: RightsProbeBinding, probe_license: str
 ) -> list[str]:
-    probe_license = _probe_license_text(show)
-    if probe_license is None:
-        return []
     rights_license = binding.identifier
     if rights_license is None:
         return ["probe_license_conflict"]
@@ -228,7 +218,12 @@ def _show_reasons(
     if show is None:
         return [], ["probe_evidence_missing"]
     rejected, quarantined = _quantization_reasons(candidate, show)
-    rejected += _license_reasons(binding, show)
+    if "license" in show:
+        license_value = show["license"]
+        if not isinstance(license_value, str) or not license_value.strip():
+            quarantined.append("probe_license_invalid")
+        else:
+            rejected += _license_reasons(binding, license_value)
     return rejected, quarantined
 
 

@@ -233,6 +233,20 @@ def test_duplicate_model_rows_same_digest_quarantine():
     assert "probe_duplicate" in row["reason_codes"]
 
 
+def test_omitted_show_license_keeps_frozen_rights_binding():
+    probe = _probe()
+    del probe["show"][MODEL]["license"]
+    row = _evaluate(probe=probe)
+    assert row["disposition"] == "accepted"
+    assert row["report"]["rights"]["terms_sha256"] == TERMS
+
+
+def test_matching_show_license_identifier_accepted():
+    probe = _probe()
+    probe["show"][MODEL]["license"] = LLAMA31_LICENSE
+    assert _evaluate(probe=probe)["disposition"] == "accepted"
+
+
 def test_conflicting_show_license_rejected():
     probe = _probe()
     probe["show"][MODEL]["license"] = "MIT"
@@ -247,9 +261,13 @@ def test_probe_show_full_license_text_binds_terms_digest():
     assert row["report"]["rights"]["terms_sha256"] == TERMS
 
 
-def test_probe_show_license_text_digest_mismatch_rejected():
+@pytest.mark.parametrize(
+    "text", [LLAMA31_PROBE_LICENSE + "tampered", LLAMA31_PROBE_LICENSE.rstrip()],
+    ids=["tampered", "missing-final-newline"],
+)
+def test_probe_show_license_text_digest_mismatch_rejected(text):
     probe = _probe()
-    probe["show"][MODEL]["license"] = LLAMA31_PROBE_LICENSE + "tampered"
+    probe["show"][MODEL]["license"] = text
     row = _evaluate(probe=probe)
     assert row["disposition"] == "rejected"
     assert "probe_license_conflict" in row["reason_codes"]
