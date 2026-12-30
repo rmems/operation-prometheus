@@ -87,3 +87,40 @@ Raw session files remain outside Git. Small invented fixtures may be committed
 for tests. Real converted artifacts may be committed only after the medsynth
 pilot produces the actual batch and the resulting JSONL passes strict policy
 validation.
+
+## Direct Hyperagent receipt handoff
+
+The owner keeps the original exchange files in a private local directory:
+`task-pack.json`, `returned.jsonl`, `returned-manifest.json`, and the independently
+captured `operator-receipt.json`. MedSynth owns the draft import, originality
+screening, and admission review. Use the batch manifest produced by MedSynth
+after import.
+
+```bash
+python scripts/validate_medsynth_receipts.py \
+  --exchange <original-exchange-directory> \
+  --batch-manifest <medsynth-import-directory>/manifest.json
+```
+
+Prometheus compares the exact file hashes, channel and model labels, recorded
+capture time and run ID, batch ID, record byte hashes, and rights-envelope pin
+references. Provide the operator receipt from the owner's custody, independently
+of the returned artifact. Hash agreement establishes a consistent lineage for
+those inputs. The report goes to stdout and contains only receipt metadata.
+A successful comparison exits zero and reports `held` pending authorized
+engineering-session evidence. A refusal exits nonzero with a fixed reason code.
+Keep the original files and the batch manifest outside the engineering corpus.
+
+If the owner has a separately authorized engineering recording, retain its
+independently recorded session receipt and pass the actual session and its
+original rights-bound batch manifest to the Hermes converter above. The
+converter binds the accepted source session and envelope to the original
+manifest digest. The direct Hyperagent report alone leaves that session
+relationship unestablished.
+
+The OpenRouter reference/fallback remains a separate receipt path for
+`deepseek/deepseek-v4.1-flash-1017`. Preserve the recorded serving-provider
+identity and original response or session hashes when present. For existing
+Hermes-via-OpenRouter inputs, use the Hermes converter and its rights, session
+filename, and session hash requirements. Each route's recorded rights and owner
+authorization apply to its own evidence.

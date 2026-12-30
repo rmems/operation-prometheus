@@ -1,0 +1,72 @@
+# Sprint pilot: opt-in after exact-head review, all substantive checks and owner gates.
+# Manual enqueue after exact-head qualification. A subsequent push dequeues; re-qualify before requeueing.
+merge_protections_settings:
+  post_comment: false
+merge_protections:
+  - name: reviewed-and-validated
+    if:
+      - base = main
+      - label = mergify-ready
+    success_conditions:
+      - -draft
+      - "#review-threads-unresolved = 0"
+      - "#changes-requested-reviews-by = 0"
+      - "#check-failure = 0"
+      - "#check-stale = 0"
+      - "#commits-behind = 0"
+      - "check-success = lint"
+      - "check-success = test"
+      - "check-success = validate"
+      - "check-success = trajectory-contract"
+      - "check-success = local-agent-contract"
+      - "check-success = consumer-contract"
+      - "check-success = status-up-to-date"
+      - or:
+          - label != data
+          - label = pipeline
+          - label = schema
+          - "check-success = shared-files-guard"
+      - "check-success = Qodana (python)"
+      - "check-success = Codacy Static Code Analysis"
+      - "check-success = CodeFactor"
+      - "check-success = CodeRabbit"
+      - "check-success = CodeScene Code Health Review (main)"
+      - "check-success = Kilo Code Review"
+      - "check-success = Blocks PR Review"
+      - "check-success = qlty check"
+merge_queue:
+  max_parallel_checks: 2
+queue_rules:
+  - name: sprint-squash
+    merge_method: squash
+    batch_size: 1
+    max_checks_retries: 0
+    queue_conditions:
+      - base = main
+      - -draft
+      - label = mergify-ready
+      - "#review-threads-unresolved = 0"
+      - "#changes-requested-reviews-by = 0"
+      - "#check-failure = 0"
+      - "#check-stale = 0"
+      - "#commits-behind = 0"
+      - "check-success = lint"
+      - "check-success = test"
+      - "check-success = validate"
+      - "check-success = trajectory-contract"
+      - "check-success = local-agent-contract"
+      - "check-success = consumer-contract"
+      - "check-success = status-up-to-date"
+      - or:
+          - label != data
+          - label = pipeline
+          - label = schema
+          - "check-success = shared-files-guard"
+      - "check-success = Qodana (python)"
+      - "check-success = Codacy Static Code Analysis"
+      - "check-success = CodeFactor"
+      - "check-success = CodeRabbit"
+      - "check-success = CodeScene Code Health Review (main)"
+      - "check-success = Kilo Code Review"
+      - "check-success = Blocks PR Review"
+      - "check-success = qlty check"
