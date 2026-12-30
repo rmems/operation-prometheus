@@ -109,8 +109,16 @@ def _assert_hermes_rejects_quarantine(tmp_path, out, report):
 
 
 @pytest.mark.parametrize(
-    "value", [None, [], {}, 42, " \t\n", False],
-    ids=["null", "array", "object", "integer", "blank", "boolean"],
+    "value",
+    [
+        None, [], {}, 42, " \t\n", False, "", 0, True, 1.5,
+        ["LicenseRef-Llama-3.1-Community"],
+        {"spdx_id": "LicenseRef-Llama-3.1-Community"},
+    ],
+    ids=[
+        "null", "array", "object", "integer", "blank", "false", "empty", "zero",
+        "true", "float", "wrapped-array", "wrapped-object",
+    ],
 )
 def test_malformed_probe_license_quarantined(tmp_path, value):
     probe = json.loads((FIXTURES / "ollama_probe.json").read_bytes())
@@ -118,11 +126,18 @@ def test_malformed_probe_license_quarantined(tmp_path, value):
     path = tmp_path / "probe.json"
     write_json(path, probe)
     out = tmp_path / "report.json"
-    result = _run(*_args(out, probe=path))
+    diagnostics = tmp_path / "diagnostics.json"
+    args = _args(out, probe=path)
+    result = _run(*args, "--diagnostics", str(diagnostics))
     assert result.returncode == 1, result.stderr
     report = json.loads(out.read_bytes())
     assert report["decision"] == "quarantined"
     assert report["reasons"] == ["probe_license_invalid"]
+    bundle = json.loads(diagnostics.read_bytes())
+    assert bundle["closed"] is False
+    assert bundle["counts"]["accepted"] == 0
+    assert bundle["decisions"] == [report]
+    assert _run(*args, "--check").returncode == 1
 
     candidate = json.loads((FIXTURES / "admissions.jsonl").read_bytes())
     inputs = AdmissionInputs(
